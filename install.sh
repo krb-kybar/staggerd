@@ -69,10 +69,10 @@ swift build -c release
 BIN="$(swift build -c release --show-bin-path)/staggerd"
 
 # Config lines that script another app with osascript. Commands run without staggerd's
-# permissions and staggerd requests no Automation, so macOS refuses these.
+# permissions and staggerd requests no Automation, so macOS is likely to block these.
 scripting_lines() {
   [[ -r "$CONFIG" ]] || return 0
-  grep -nE '^[[:space:]]*[^#].*osascript.*tell[[:space:]]+app' "$CONFIG" || true
+  grep -nE '^[[:space:]]*[^#[:space:]].*osascript.*tell[[:space:]]+app' "$CONFIG" || true
 }
 
 echo "==> Permissions this build will ask for"
@@ -210,11 +210,11 @@ NEEDS_CHANGE="$(scripting_lines)"
 if [[ -n "$NEEDS_CHANGE" ]]; then
   cat <<WARN
 
-==> These lines in $CONFIG will no longer work
+==> These lines in $CONFIG will probably no longer work
 $NEEDS_CHANGE
 
     They script another app with osascript. Commands run without staggerd's permissions,
-    and staggerd does not request Automation, so macOS refuses them. Replacements that
+    and staggerd does not request Automation, so macOS is likely to block them. Replacements that
     need no permission:
       * a new Terminal window:   exec open -a Terminal ~
       * locking the screen:      lock          (built into staggerd)

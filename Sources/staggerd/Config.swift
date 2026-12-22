@@ -42,6 +42,8 @@ final class Config {
             try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             do {
                 try defaultConfig.write(to: url, atomically: true, encoding: .utf8)
+                // Not left to the umask: read() below refuses a group- or world-writable file.
+                chmod(url.path, 0o644)
                 logMsg("wrote default config to", url.path)
             } catch {
                 logMsg("could not write default config:", error)
@@ -78,7 +80,9 @@ final class Config {
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
             return .failure(Refused(reason: "is not a regular file."))
         }
-        guard st.st_uid == getuid() else {
+        // Root may own it (a read-only file managed by Nix, for example): root needs no
+        // config file to do harm.
+        guard st.st_uid == getuid() || st.st_uid == 0 else {
             return .failure(Refused(reason: "belongs to another user."))
         }
         guard st.st_mode & 0o022 == 0 else {
@@ -104,6 +108,17 @@ final class Config {
     private static func boolValue(_ s: String?) -> Bool {
         guard let s = s?.lowercased() else { return false }
         return ["yes", "true", "on", "enable", "1"].contains(s)
+    }
+
+    /// Configs written by earlier versions open the terminal with osascript, and that fails
+    /// without a word now that commands run without staggerd's permissions. Say so where
+    /// the user will see it (Show Config Errors, --check-config) instead of staying silent.
+    private func noteAppScripting(_ command: String, _ lineNo: Int) {
+        guard command.contains("osascript"),
+              command.range(of: #"tell\s+app"#, options: .regularExpression) != nil else { return }
+        errors.append("line \(lineNo): this osascript command scripts another app. Commands run without "
+            + "staggerd's permissions, so macOS is likely to block it. Use 'exec open -a Terminal ~' for a "
+            + "terminal or the built-in 'lock' to lock the screen.")
     }
 
     func parse(_ text: String) {
@@ -170,6 +185,7 @@ final class Config {
                 }
                 let command = CommandParser.remainder(line, after: idx + 1)
                 modes[currentMode, default: []].append(KeyBinding(modifiers: parsed.0, keyCode: parsed.1, command: command))
+                noteAppScripting(command, lineNo)
 
             case "mode":
                 let rest = tokens.dropFirst().filter { !$0.hasPrefix("--") }
@@ -270,6 +286,7 @@ final class Config {
 
             case "exec", "exec_always":
                 let cmd = Spawner.command(fromExecArguments: CommandParser.remainder(line, after: 1))
+                noteAppScripting(cmd, lineNo)
                 if head.lowercased() == "exec" { startupExecs.append(cmd) } else { alwaysExecs.append(cmd) }
 
             case "remap":

@@ -77,6 +77,20 @@ import Testing
         #expect(Spawner.command(fromExecArguments: "--no-startup-id") == "")
     }
 
+    /// Configs written by earlier versions open the terminal this way; it must not fail silently.
+    @Test func osascriptThatScriptsAnotherAppIsReported() {
+        let c = parsed("""
+        set $term osascript -e 'tell application "Terminal" to do script ""'
+        bindsym alt+Return exec $term
+        exec osascript -e 'tell  app "Music" to play'
+        bindsym alt+x exec osascript -e 'display dialog "hi"'
+          # exec osascript -e 'tell application "Music" to play'
+        """)
+        #expect(c.errors.count == 2)
+        #expect(c.errors.first?.hasPrefix("line 2:") == true)
+        #expect(c.modes["default"]?.count == 2) // still bound; only reported
+    }
+
     @Test func refusesConfigFilesOthersCanChange() throws {
         let dir = makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -102,7 +116,8 @@ import Testing
 
         #expect((try? Config.read(URL(fileURLWithPath: dir)).get()) == nil) // a directory
         #expect((try? Config.read(URL(fileURLWithPath: dir + "/missing")).get()) == nil)
-        #expect((try? Config.read(URL(fileURLWithPath: "/etc/hosts")).get()) == nil) // root's file
+        // Root's read-only file is accepted (configs managed by Nix live in such files).
+        #expect((try? Config.read(URL(fileURLWithPath: "/etc/hosts")).get()) != nil)
 
         let fifo = dir + "/fifo"
         #expect(mkfifo(fifo, 0o600) == 0)

@@ -316,7 +316,8 @@ macOS offers no public API for managing windows or Spaces, so staggerd does the 
 ## Troubleshooting
 
 - **A key binding with `osascript` stopped working.** Commands do not get staggerd's
-  permissions, so scripting another app (`tell application …`) is refused by macOS. Use a
+  permissions, so scripting another app (`tell application …`) is likely to be blocked by
+  macOS. staggerd lists such lines under **Show Config Errors**. Use a
   command that needs no permission: `exec open -a Terminal ~` opens a Terminal window, and the
   built-in `lock` locks the screen. See [Security and permissions](#security-and-permissions).
 - **Nothing happens.** Check the log: `tail -f ~/Library/Logs/staggerd.log`. If it says it is waiting

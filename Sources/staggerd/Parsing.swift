@@ -177,13 +177,16 @@ struct WindowCriteria {
         for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
             guard let kr = Range(m.range(at: 1), in: s), let vr = Range(m.range(at: 2), in: s) else { continue }
             let key = s[kr].lowercased()
+            guard ["app", "class", "instance", "app_name", "title", "app_id", "bundle", "bundle_id"].contains(key) else { continue }
+            // A pattern that is refused (too long, or not a valid regex) refuses the whole
+            // rule. Dropping just that criterion would leave a rule that matches more
+            // windows than the one that was written.
             guard vr.upperBound.utf16Offset(in: s) - vr.lowerBound.utf16Offset(in: s) <= 512,
-                  let rx = try? NSRegularExpression(pattern: String(s[vr])) else { continue }
+                  let rx = try? NSRegularExpression(pattern: String(s[vr])) else { return nil }
             switch key {
-            case "app", "class", "instance", "app_name": c.app = rx
             case "title": c.title = rx
             case "app_id", "bundle", "bundle_id": c.bundleID = rx
-            default: continue
+            default: c.app = rx
             }
             any = true
         }

@@ -560,10 +560,13 @@ final class WindowManager {
 
     /// Called from the event tap for every key press. Returns true to swallow the key.
     func handleKey(code: UInt16, flags: CGEventFlags) -> Bool {
-        // While the launcher is open, every key goes to it.
-        guard started, !launcher.isOpen, let bindings = config.modes[mode] else { return false }
+        guard started, let bindings = config.modes[mode] else { return false }
         let mods = flags.intersection(KeyMap.relevantModifiers)
+        // While the launcher is open, every key goes to it, except the binding that opens
+        // it: pressing that again closes it.
+        let launcherOpen = launcher.isOpen
         for b in bindings where b.keyCode == code && b.modifiers == mods {
+            if launcherOpen && CommandParser.tokenize(b.command).first?.lowercased() != "launcher" { continue }
             let cmd = b.command
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -576,7 +579,9 @@ final class WindowManager {
     }
 
     func mouseMoved(to p: CGPoint) {
-        guard started, config.focusFollowsMouse, NSEvent.pressedMouseButtons == 0 else { return }
+        // Not while the launcher is open: focusing a window would take the keyboard from it
+        // and close it before its items can be clicked.
+        guard started, config.focusFollowsMouse, !launcher.isOpen, NSEvent.pressedMouseButtons == 0 else { return }
         guard let w = tiledWindow(at: p, excluding: nil) else {
             lastMouseWindowID = nil
             return

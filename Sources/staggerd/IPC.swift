@@ -269,6 +269,20 @@ enum IPCClient {
         return sock
     }
 
+    /// True when a staggerd from before the socket moved is still listening in /tmp. It
+    /// takes no lock file, so without this check a second window manager would start next
+    /// to it. Nothing is sent to that socket.
+    static func legacyServerIsRunning() -> Bool {
+        guard var addr = IPCPaths.address(for: "/tmp/staggerd-\(getuid()).sock") else { return false }
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard sock >= 0 else { return false }
+        defer { close(sock) }
+        let res = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        return res == 0 && IPCPaths.peerIsSameUser(sock)
+    }
+
     static func isServerRunning() -> Bool {
         guard let sock = connectToServer() else { return false }
         shutdown(sock, SHUT_WR) // empty command: server answers "ok"
@@ -277,13 +291,15 @@ enum IPCClient {
         return true
     }
 
-    /// Sends `message` and returns the answer, or nil when no server is listening.
+    /// Sends `message` and returns the answer, or nil when no server is listening or the
+    /// answer did not arrive whole (timeout, over the size limit): an unknown outcome must
+    /// not look like an empty, successful one.
     static func request(_ message: String) -> String? {
         guard let sock = connectToServer() else { return nil }
         defer { close(sock) }
         guard IPCPaths.writeAll(sock, Array(message.utf8)) else { return nil }
         shutdown(sock, SHUT_WR)
-        let bytes = IPCPaths.readAll(sock, limit: 16 * 1024 * 1024) ?? []
+        guard let bytes = IPCPaths.readAll(sock, limit: 16 * 1024 * 1024) else { return nil }
         return String(decoding: bytes, as: UTF8.self)
     }
 
@@ -298,7 +314,7 @@ enum IPCClient {
             return 2
         }
         guard let response = request(message) else {
-            FileHandle.standardError.write(Data("staggerd is not running (no socket at \(IPCPaths.socket))\n".utf8))
+            FileHandle.standardError.write(Data("staggerd is not running or did not answer (socket: \(IPCPaths.socket))\n".utf8))
             return 1
         }
         print(response, terminator: "")

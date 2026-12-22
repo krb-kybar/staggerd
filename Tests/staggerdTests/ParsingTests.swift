@@ -107,6 +107,11 @@ import Testing
         #expect(WindowCriteria.parseBracketed(#"for_window [nosuch="x"] floating enable"#) == nil)
         #expect(WindowCriteria.parseBracketed(#"for_window [app="("] floating enable"#) == nil) // invalid regex
         #expect(WindowCriteria.parseBracketed(#"for_window [app="unterminated] floating enable"#) == nil)
+        // One refused criterion refuses the rule; it must not quietly become "every Firefox window".
+        let long = String(repeating: "a|", count: 300)
+        #expect(WindowCriteria.parseBracketed("for_window [app=\"Firefox\" title=\"\(long)\"] floating enable") == nil)
+        #expect(WindowCriteria.parseBracketed(#"for_window [app="Firefox" title="("] floating enable"#) == nil)
+        #expect(WindowCriteria.parseBracketed(#"for_window [app="Firefox" nosuch="("] floating enable"#) != nil)
     }
 
     /// A character class inside the pattern used to end the criteria early, so this rule

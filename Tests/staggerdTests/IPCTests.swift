@@ -142,6 +142,12 @@ import Testing
         #expect(IPCClient.request("x")?.utf8.count == (4 << 20) + 1)
     }
 
+    /// An answer that does not arrive whole is "no answer", not an empty success.
+    @Test func truncatedAnswerIsNotReportedAsSuccess() {
+        _ = startServer { _ in String(repeating: "x", count: (16 << 20) + 10) }
+        #expect(IPCClient.request("x") == nil)
+    }
+
     @Test func silentClientDoesNotBlockOthersAndHalfCommandsAreNotRun() {
         _ = startServer()
         let stalled = rawConnect()

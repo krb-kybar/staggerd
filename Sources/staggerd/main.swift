@@ -80,6 +80,11 @@ if arguments.count > 1 {
     }
 }
 
+if IPCClient.legacyServerIsRunning() {
+    FileHandle.standardError.write(Data("an older staggerd is still running; quit it first (pkill -x staggerd)\n".utf8))
+    exit(1)
+}
+
 // One instance per user: a lock file decides, so two instances started at the same moment
 // cannot both win, and a stale socket is no obstacle.
 if !WindowManager.shared.ipc.acquireLock() {
