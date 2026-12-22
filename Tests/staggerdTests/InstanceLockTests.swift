@@ -68,8 +68,16 @@ import Testing
         // Nothing but the lock file is created: no socket, nothing to connect to.
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir) == ["staggerd.lock"])
         close(first)
-        let second = try #require(InstanceLock.take())
-        close(second)
+        // The lock belongs to the open file, and a child that another test is starting at
+        // this moment holds a copy of our descriptor until it execs. So the lock can outlive
+        // close() by an instant: wait for it rather than expect it at once.
+        var second = InstanceLock.take()
+        let deadline = Date().addingTimeInterval(5)
+        while second == nil, Date() < deadline {
+            usleep(1000)
+            second = InstanceLock.take()
+        }
+        close(try #require(second))
     }
 
     @Test func aSymlinkAtTheLockPathIsNotFollowed() throws {

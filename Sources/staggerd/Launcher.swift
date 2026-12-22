@@ -33,6 +33,8 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var onLaunchApp: ((URL) -> Void)?
     var onRunCommand: ((String) -> Void)?
     var onCancel: (() -> Void)?
+    /// Called when the bar appears or disappears.
+    var onOpenChange: ((Bool) -> Void)?
 
     private var panel: LauncherPanel?
     private var field: NSTextField?
@@ -64,6 +66,7 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         filter()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
+        onOpenChange?(true)
     }
 
     func close() {
@@ -71,6 +74,7 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.orderOut(nil)
         items = []
         matches = []
+        onOpenChange?(false)
     }
 
     private func build(_ frame: NSRect) {

@@ -27,15 +27,15 @@ enum FocusTarget {
 final class WindowManager {
     static let shared = WindowManager()
 
-    var config = Config()
+    var config = Config() { didSet { publishHotkeys() } }
     var windows: [CGWindowID: ManagedWindow] = [:]
     var workspaces: [Workspace] = []
     var monitors: [Monitor] = []
     var focusedMonitorID: CGDirectDisplayID = 0
     var observers: [pid_t: AppObserver] = [:]
-    var mode = "default"
+    var mode = "default" { didSet { publishHotkeys() } }
     var previousWorkspaceName: String?
-    var started = false
+    var started = false { didSet { publishHotkeys() } }
 
     /// After staggerd switches workspaces itself, stale focus notifications must not drag us back.
     var suppressFocusFollowUntil = Date.distantPast
@@ -86,6 +86,7 @@ final class WindowManager {
         setupMonitors()
         started = true
         statusBar.setup()
+        launcher.onOpenChange = { [weak self] _ in self?.publishHotkeys() }
         installObservers()
 
         isInitialScan = true
@@ -553,24 +554,18 @@ final class WindowManager {
         }
     }
 
-    /// Called from the event tap for every key press. Returns true to swallow the key.
-    func handleKey(code: UInt16, flags: CGEventFlags) -> Bool {
-        guard started, let bindings = config.modes[mode] else { return false }
-        let mods = flags.intersection(KeyMap.relevantModifiers)
-        // While the launcher is open, every key goes to it, except the binding that opens
-        // it: pressing that again closes it.
-        let launcherOpen = launcher.isOpen
-        for b in bindings where b.keyCode == code && b.modifiers == mods {
-            if launcherOpen && CommandParser.tokenize(b.command).first?.lowercased() != "launcher" { continue }
-            let cmd = b.command
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                let result = self.run(cmd)
-                if result != "ok" { logMsg("command '\(cmd)':", result) }
-            }
-            return true
-        }
-        return false
+    /// Hands the event tap the bindings it should swallow. The tap runs on its own thread
+    /// and sees only this copy, so it never waits for the main thread.
+    func publishHotkeys() {
+        let bindings = started ? (config.modes[mode] ?? []) : []
+        keyboard.setTable(HotkeyTable(bindings: bindings, launcherOpen: launcher.isOpen))
+    }
+
+    /// Runs the command of a key binding the event tap matched. Main thread.
+    func runBinding(_ cmd: String) {
+        guard started else { return }
+        let result = run(cmd)
+        if result != "ok" { logMsg("command '\(cmd)':", result) }
     }
 
     func mouseMoved(to p: CGPoint) {
