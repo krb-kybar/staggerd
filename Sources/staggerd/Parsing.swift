@@ -136,12 +136,38 @@ struct WindowCriteria {
     var title: NSRegularExpression?
     var bundleID: NSRegularExpression?
 
-    func matches(_ w: ManagedWindow) -> Bool {
-        func test(_ re: NSRegularExpression?, _ s: String) -> Bool {
-            guard let re else { return true }
-            return re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    /// Titles come from other apps (a web page sets its own), and a pattern with nested
+    /// quantifiers such as "(a+)+$" takes exponential time on the wrong title. Matching runs
+    /// on the main thread, so it is bounded twice: only the start of the text is looked at,
+    /// and a match that runs out of time counts as "no match".
+    static let maxSubjectLength = 512
+    static let matchTimeLimit: TimeInterval = 0.05
+
+    static func bounded(_ re: NSRegularExpression, matches subject: String) -> Bool {
+        let s = String(subject.prefix(maxSubjectLength))
+        let deadline = Date().addingTimeInterval(matchTimeLimit)
+        var matched = false
+        re.enumerateMatches(in: s, options: .reportProgress, range: NSRange(s.startIndex..., in: s)) { result, _, stop in
+            if result != nil {
+                matched = true
+                stop.pointee = true
+            } else if Date() > deadline {
+                stop.pointee = true
+            }
         }
-        return test(app, w.appName) && test(title, w.title) && test(bundleID, w.bundleID)
+        return matched
+    }
+
+    func matches(_ w: ManagedWindow) -> Bool {
+        matches(app: w.appName, title: w.title, bundleID: w.bundleID)
+    }
+
+    func matches(app appName: String, title windowTitle: String, bundleID id: String) -> Bool {
+        func test(_ re: NSRegularExpression?, _ subject: String) -> Bool {
+            guard let re else { return true }
+            return WindowCriteria.bounded(re, matches: subject)
+        }
+        return test(app, appName) && test(title, windowTitle) && test(bundleID, id)
     }
 
     static func parse(_ s: String) -> WindowCriteria? {
@@ -151,7 +177,8 @@ struct WindowCriteria {
         for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
             guard let kr = Range(m.range(at: 1), in: s), let vr = Range(m.range(at: 2), in: s) else { continue }
             let key = s[kr].lowercased()
-            guard let rx = try? NSRegularExpression(pattern: String(s[vr])) else { continue }
+            guard vr.upperBound.utf16Offset(in: s) - vr.lowerBound.utf16Offset(in: s) <= 512,
+                  let rx = try? NSRegularExpression(pattern: String(s[vr])) else { continue }
             switch key {
             case "app", "class", "instance", "app_name": c.app = rx
             case "title": c.title = rx
@@ -165,8 +192,14 @@ struct WindowCriteria {
 
     /// Parses "[criteria] rest-of-line" and returns both parts.
     static func parseBracketed(_ line: String) -> (WindowCriteria, String)? {
-        guard let open = line.firstIndex(of: "["),
-              let close = line[open...].firstIndex(of: "]") else { return nil }
+        guard let open = line.firstIndex(of: "[") else { return nil }
+        // The closing bracket is the first one outside quotes: patterns may hold "[a-z]".
+        var inQuotes = false
+        var found: String.Index?
+        for i in line[open...].indices {
+            if line[i] == "\"" { inQuotes.toggle() } else if line[i] == "]" && !inQuotes { found = i; break }
+        }
+        guard let close = found else { return nil }
         let inside = String(line[line.index(after: open)..<close])
         let rest = String(line[line.index(after: close)...]).trimmingCharacters(in: .whitespaces)
         guard let crit = parse(inside) else { return nil }

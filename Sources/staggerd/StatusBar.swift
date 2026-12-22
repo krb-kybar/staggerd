@@ -86,7 +86,11 @@ final class StatusBar: NSObject {
     }
 
     @objc private func editConfig() {
-        WindowManager.shared.spawn("open -t \"\(Config.path.path)\"")
+        // No shell: the path is passed as one argument, whatever characters it contains.
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = ["-t", "--", Config.path.path]
+        do { try p.run() } catch { logMsg("could not open the config:", error) }
     }
 
     @objc private func showErrors() {

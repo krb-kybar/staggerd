@@ -20,7 +20,9 @@ final class Overlays {
 
     /// `rect` is in Accessibility coordinates; nil hides the border.
     func setBorder(_ rect: CGRect?, config: Config) {
-        guard let rect, config.borderWidth > 0, rect.width > 0, rect.height > 0 else {
+        guard Sys.live else { return }
+        guard let rect, config.borderWidth > 0, rect.width > 0, rect.height > 0,
+              rect.width.isFinite, rect.height.isFinite, rect.minX.isFinite, rect.minY.isFinite else {
             borderPanel?.orderOut(nil)
             return
         }
@@ -45,8 +47,9 @@ final class Overlays {
     }
 
     func updateTabBars(_ bars: [TabBarInfo], config: Config, onSelect: @escaping (ManagedWindow) -> Void) {
+        guard Sys.live else { return }
         var keep = Set<ObjectIdentifier>()
-        for b in bars {
+        for b in bars where b.rect.width.isFinite && b.rect.height.isFinite && b.rect.minX.isFinite && b.rect.minY.isFinite {
             keep.insert(b.id)
             let frame = Coords.flip(b.rect)
             let entry: (NSPanel, TabBarView)

@@ -46,10 +46,13 @@ Requirements: macOS 13 or later, on Apple Silicon or Intel.
    ```
 
    The script does the following:
-   - builds a release binary
+   - builds a release binary (`--test` runs the unit and fuzz tests first)
    - wraps it in `~/Applications/staggerd.app` (a menu bar app without a Dock icon)
-   - signs the app ad hoc
+   - signs the app ad hoc with the hardened runtime
    - links `staggerd-msg` into `~/.local/bin`
+   - prints which permissions this build asks for, then asks for them (next step)
+
+   Run it as yourself, not with `sudo`.
 
 3. **Grant Accessibility permission.** staggerd moves other apps' windows and reads your hotkeys,
    and macOS only allows that for apps you approve by hand. No script can do this for you.
@@ -57,6 +60,9 @@ Requirements: macOS 13 or later, on Apple Silicon or Intel.
    turn on the switch next to **staggerd** in that list. If staggerd is not listed, click **+**,
    press Cmd+Shift+G, enter `~/Applications/staggerd.app` and click **Open**. macOS may ask
    for your password or Touch ID. staggerd starts tiling a second or two later, without a restart.
+
+   Accessibility is the only permission staggerd ever asks for. See
+   [Security and permissions](#security-and-permissions).
 
 4. Put `~/.local/bin` on your `PATH` so that `staggerd-msg` works from the shell:
 
@@ -76,8 +82,8 @@ Requirements: macOS 13 or later, on Apple Silicon or Intel.
 
 Run `./install.sh` again. The rebuilt binary has a new ad-hoc signature, so macOS ignores the old
 Accessibility grant even though the switch still looks on. When the binary has changed, `install.sh`
-removes the stale entry (`tccutil reset Accessibility io.github.staggerd`) and asks again, so you only
-need to turn the switch back on.
+removes the stale entries (`tccutil reset Accessibility io.github.staggerd`, and the same for
+`AppleEvents`) and asks again, so you only need to turn the switch back on.
 
 ### Uninstalling
 
@@ -85,8 +91,8 @@ need to turn the switch back on.
 ./uninstall.sh
 ```
 
-Your windows are restored and the app, the LaunchAgent and the symlinks are removed.
-`~/.config/staggerd` is kept.
+Your windows are restored and the app, the LaunchAgent, the symlinks and staggerd's permission
+entries are removed. `~/.config/staggerd` is kept.
 
 ### Starting and stopping
 
@@ -104,7 +110,7 @@ it for real until you next log in.
 
 | Keys | Action |
 |---|---|
-| `$mod+Return` | New Terminal window |
+| `$mod+Return` | New Terminal window (`open -a Terminal ~`; needs no extra permission) |
 | `$mod+d` | Launcher: type to filter, Tab/arrows to select, Return to open, Shift+Return to run the typed text as a shell command, Esc to cancel |
 | `$mod+Shift+q` | Close the focused window (or container) |
 | `$mod+h/j/k/l` or arrows | Move focus left/down/up/right |
@@ -127,6 +133,7 @@ it for real until you next log in.
 | `$mod+Shift+c` | Reload the config |
 | `$mod+Shift+r` | Restart (reload and rescan windows) |
 | `$mod+Shift+e` | Quit staggerd and restore all windows |
+| `$mod+Shift+x` | Lock the screen |
 
 Note: Option+letter normally types special characters such as `ˆ` and `∆`. staggerd only captures
 the combinations you bind, so all other Option shortcuts still work.
@@ -159,6 +166,11 @@ remap <from-key> <to-key>       # e.g. remap capslock f10
 exec <shell command>            # once, at startup
 exec_always <shell command>     # at startup and on every reload
 ```
+
+Numbers are clamped to sane ranges (gaps 0–500, border 0–100, radius 0–200, tab height 12–200);
+`nan` and `inf` are rejected. The config file must belong to you and must not be writable by
+your group or by others, and may be at most 1 MB; otherwise staggerd reports the problem
+under **Show Config Errors** and runs on the built-in defaults.
 
 Criteria: `app` (also `class`) matches the application name, `title` matches the window title,
 and `app_id` matches the bundle identifier, for example `com.apple.Safari`. All criteria are
@@ -202,6 +214,7 @@ balance
 kill
 mode "<name>"
 exec <shell command>
+lock                      # lock the screen now, like Ctrl+Cmd+Q
 launcher [apps|commands|all]
 reload | restart | exit
 get_workspaces | get_tree | get_version
@@ -209,6 +222,80 @@ get_workspaces | get_tree | get_version
 
 Separate commands with `;` or `,` to run them in a chain, for example
 `staggerd-msg 'move container to workspace 3; workspace 3'`.
+
+## Security and permissions
+
+staggerd holds the Accessibility permission, which lets a program read and control every app.
+The design goal is that nothing else on the machine can borrow it.
+
+**What it asks for**
+
+Accessibility, and nothing else: no Automation, Input Monitoring, Screen Recording, Full Disk
+Access, network access or root. The app is signed with no entitlements.
+
+Accessibility is a broad permission, and macOS says so when it asks: an app that holds it
+can read and control every other app and see and send keystrokes. macOS offers nothing
+narrower for moving another app's windows, so every window manager needs it. What staggerd
+does with it is narrower than what it allows: it moves, resizes, focuses and closes windows
+and compares key presses with your bindings. That difference is a matter of trusting this
+code, which is why the rest of this section is about keeping the grant from anything else.
+
+**How the grant is kept to staggerd**
+
+- **Commands run without it.** Programs started by `exec`, by the launcher or through
+  `staggerd-msg` are started with staggerd's "responsibility" disclaimed, so macOS judges
+  them by their own identity. They do not get to send keystrokes or read windows just
+  because staggerd may. There is no flag to turn this off, in the config or anywhere else.
+  A consequence: `osascript` lines that drive another app no longer work from the config.
+  For the common cases there are permission-free replacements: `exec open -a Terminal ~`
+  for a terminal window and the built-in `lock` command for locking the screen.
+- **Hardened runtime.** macOS refuses to load foreign libraries into staggerd
+  (`DYLD_INSERT_LIBRARIES`) or let other processes attach to it.
+- **Private IPC socket.** The socket lives in your per-user temporary directory
+  (`$(getconf DARWIN_USER_TEMP_DIR)io.github.staggerd/`, mode 0700), not in `/tmp`. The
+  socket is created 0600, and both ends check that the other end runs as you. Commands are
+  limited to 64 KB, and a stalled or vanished client cannot block or kill the server.
+- **Keys.** The event tap gets key-down events only, compares them with your bindings and
+  stores or logs nothing. Mouse movement is tapped only while `focus_follows_mouse` is on.
+- **Untrusted text.** Window titles and app names come from other programs. They are stripped
+  of control characters before they reach the log or `staggerd-msg` output (no terminal
+  escape sequences), window titles are not logged at all, and the log file is created 0600.
+  `for_window` patterns are matched against at most 512 characters and with a time limit.
+- **Shell.** Program names picked in the launcher are quoted before they reach `/bin/sh`.
+
+**What it does not protect against**
+
+- Your config file is trusted: whoever can edit it can bind keys and run commands as you
+  (though never with staggerd's Accessibility grant). staggerd refuses a config that someone
+  else owns or may write to, but a program already running as you can edit it, as it can
+  your shell profile.
+- `exec` over the socket is by design (it is what `staggerd-msg exec …` does). It is limited
+  to processes running as you and never carries staggerd's permissions.
+- staggerd uses a few private system calls: `_AXUIElementGetWindow` and two SkyLight focus
+  calls, as other macOS window managers do; the call that starts commands without
+  permissions; and the loginwindow call behind `lock`. Apple may change them in a macOS
+  update. All but the first are looked up at runtime, and if the permission-dropping call
+  is missing, `exec` refuses to run commands instead of running them with the grant.
+- The app is signed ad hoc, not with a Developer ID, so its identity is its exact binary:
+  every rebuild needs the Accessibility switch turned on again.
+
+## Testing
+
+```sh
+swift test                                   # unit tests and fuzz tests, a few seconds
+STAGGERD_FUZZ_SCALE=20 swift test            # 20 times as many fuzz cases
+STAGGERD_FUZZ_SEED=12345 swift test          # another deterministic seed
+```
+
+The tests need only the Command Line Tools (they use Swift Testing, not XCTest). They run
+headless: no window is moved, your config and key mapping are not touched, and the IPC tests
+use a scratch socket, so they are safe to run while staggerd is running.
+
+The fuzz tests cover the command tokenizer, the config parser, key and color parsing, window
+criteria, the text sanitizers, shell quoting, the launcher's matching, raw bytes sent to the
+IPC socket, and random command sequences against a window manager with invented windows,
+checking after every step that the window tree is still consistent. Apple's toolchain has no
+libFuzzer, so these are seeded random and mutation-based tests rather than coverage-guided.
 
 ## How it works
 
@@ -228,6 +315,10 @@ macOS offers no public API for managing windows or Spaces, so staggerd does the 
 
 ## Troubleshooting
 
+- **A key binding with `osascript` stopped working.** Commands do not get staggerd's
+  permissions, so scripting another app (`tell application …`) is refused by macOS. Use a
+  command that needs no permission: `exec open -a Terminal ~` opens a Terminal window, and the
+  built-in `lock` locks the screen. See [Security and permissions](#security-and-permissions).
 - **Nothing happens.** Check the log: `tail -f ~/Library/Logs/staggerd.log`. If it says it is waiting
   for Accessibility permission, enable staggerd in Privacy & Security → Accessibility. If you just
   rebuilt staggerd, remove the old entry and add it again.
@@ -263,5 +354,9 @@ Sources/staggerd/
   Launcher.swift         dmenu-style application runner
   StatusBar.swift        menu bar item
   IPC.swift              Unix socket server and staggerd-msg client
+  Spawn.swift            starts exec commands without staggerd's permissions
+  Lock.swift             the lock command
+  Util.swift             logging, text sanitizers, coordinate helpers
+Tests/staggerdTests/     unit and fuzz tests (swift test)
 install.sh / uninstall.sh
 ```

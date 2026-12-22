@@ -11,7 +11,7 @@ struct TabBarInfo {
 
 extension WindowManager {
     func scheduleLayout() {
-        guard !layoutScheduled else { return }
+        guard Sys.live, !layoutScheduled else { return }
         layoutScheduled = true
         DispatchQueue.main.async { [weak self] in self?.applyLayoutNow() }
     }

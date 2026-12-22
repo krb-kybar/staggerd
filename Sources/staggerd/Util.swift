@@ -2,33 +2,124 @@ import AppKit
 
 let staggerdVersion = "0.1.0"
 
+/// False in the test suite: nothing then touches other apps' windows, the screen, the
+/// keyboard mapping, the user's config or the process table. The tree logic still runs.
+enum Sys {
+    static var live = true
+}
+
 let logFileURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/staggerd.log")
 
 private let logHandle: FileHandle? = {
+    guard Sys.live else { return nil }
     let fm = FileManager.default
     let path = logFileURL.path
     // Start over when the log gets large.
     if let size = (try? fm.attributesOfItem(atPath: path))?[.size] as? NSNumber, size.intValue > 5_000_000 {
         try? fm.removeItem(atPath: path)
     }
-    if !fm.fileExists(atPath: path) {
-        try? fm.createDirectory(at: logFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        fm.createFile(atPath: path, contents: nil)
-    }
-    let handle = try? FileHandle(forWritingTo: logFileURL)
-    handle?.seekToEndOfFile()
-    return handle
+    try? fm.createDirectory(at: logFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    // O_NOFOLLOW: never write through a symlink planted at the log path. 0600: the log names
+    // the apps you run.
+    let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { return nil }
+    fchmod(fd, 0o600)
+    return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 }()
 
 private let logToTerminal = isatty(STDERR_FILENO) != 0
+private let logQueue = DispatchQueue(label: "staggerd.log")
 
 /// Logs to ~/Library/Logs/staggerd.log (and to the terminal when run from one).
+/// Control characters are removed, so text taken from other apps cannot forge log lines.
 func logMsg(_ items: Any...) {
-    let text = items.map { "\($0)" }.joined(separator: " ")
+    guard Sys.live else { return }
+    let text = items.map { Sanitize.line("\($0)", maxLength: 2000) }.joined(separator: " ")
     let stamp = ISO8601DateFormatter().string(from: Date())
     guard let data = "[\(stamp)] \(text)\n".data(using: .utf8) else { return }
-    logHandle?.write(data)
-    if logToTerminal { FileHandle.standardError.write(data) }
+    logQueue.sync {
+        if let logHandle { try? logHandle.write(contentsOf: data) }
+        if logToTerminal { try? FileHandle.standardError.write(contentsOf: data) }
+    }
+}
+
+/// Text that comes from other programs (window titles, app names, file names, IPC input) is
+/// untrusted: it ends up in the log, in terminals via staggerd-msg and in shell command lines.
+enum Sanitize {
+    /// One printable line: control characters (including ESC, so no terminal escape
+    /// sequences), line separators and bidirectional overrides are dropped; the result is
+    /// cut to `maxLength` characters.
+    static func line(_ s: String, maxLength: Int = 200) -> String {
+        clean(s, maxLineLength: maxLength, multiline: false)
+    }
+
+    /// Several lines of output: like `line`, but newlines and tabs are kept.
+    static func text(_ s: String, maxLineLength: Int = 2000) -> String {
+        clean(s, maxLineLength: maxLineLength, multiline: true)
+    }
+
+    /// Works on Unicode scalars, not characters: "\r\n" or a tab with a combining mark is a
+    /// single character that compares unequal to "\n" or "\t".
+    private static func clean(_ s: String, maxLineLength: Int, multiline: Bool) -> String {
+        var out = String.UnicodeScalarView()
+        var n = 0
+        for u in s.unicodeScalars {
+            if multiline && u == "\n" {
+                out.append(u)
+                n = 0
+                continue
+            }
+            if n >= maxLineLength {
+                if multiline { continue } else { break }
+            }
+            if multiline && u == "\t" {
+                out.append(u)
+                n += 1
+                continue
+            }
+            switch u.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
+                // Tabs become spaces; zero-width joiners are needed by emoji and some scripts.
+                if u == "\t" { out.append(" "); n += 1 } else if u == "\u{200D}" { out.append(u) }
+            default:
+                out.append(u)
+                n += 1
+            }
+        }
+        return String(out)
+    }
+
+    /// Quotes `s` so that /bin/sh reads it as exactly one word.
+    ///
+    /// This works on Unicode scalars on purpose. String search works on whole characters, and
+    /// an apostrophe followed by a combining accent is one character that is not "'", so a
+    /// search-and-replace leaves that apostrophe unescaped while the shell still sees a quote.
+    static func shellQuote(_ s: String) -> String {
+        var out = String.UnicodeScalarView()
+        out.append("'")
+        for u in s.unicodeScalars {
+            if u == "'" {
+                out.append(contentsOf: "'\\''".unicodeScalars)
+            } else {
+                out.append(u)
+            }
+        }
+        out.append("'")
+        return String(out)
+    }
+
+    /// A finite number within `range`, or nil. "nan", "inf" and overflowing values are
+    /// refused, because a NaN frame makes AppKit raise an exception.
+    static func number(_ s: String, in range: ClosedRange<Double>) -> CGFloat? {
+        guard s.utf8.count <= 32, let v = Double(s), v.isFinite else { return nil }
+        return CGFloat(min(max(v, range.lowerBound), range.upperBound))
+    }
+
+    /// A workspace name fit for the menu bar, or nil when nothing printable is left.
+    static func workspaceName(_ s: String) -> String? {
+        let name = line(s, maxLength: 64).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
 }
 
 enum Orientation {

@@ -7,6 +7,7 @@ func _AXUIElementGetWindow(_ element: AXUIElement, _ wid: UnsafeMutablePointer<C
 
 extension AXUIElement {
     func value(_ attr: String) -> CFTypeRef? {
+        guard Sys.live else { return nil }
         var v: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(self, attr as CFString, &v)
         return err == .success ? v : nil
@@ -20,13 +21,19 @@ extension AXUIElement {
         return (v as! AXUIElement)
     }
 
-    func elements(_ attr: String) -> [AXUIElement]? { value(attr) as? [AXUIElement] }
+    /// The answer comes from the other app, which may put anything in the array: keep only
+    /// real elements, since handing another type to the AX functions would crash.
+    func elements(_ attr: String) -> [AXUIElement]? {
+        guard let array = value(attr) as? [AnyObject] else { return nil }
+        return array.filter { CFGetTypeID($0) == AXUIElementGetTypeID() }.map { $0 as! AXUIElement }
+    }
 
     var role: String? { string(kAXRoleAttribute) }
     var subrole: String? { string(kAXSubroleAttribute) }
     var title: String? { string(kAXTitleAttribute) }
 
     var windowID: CGWindowID? {
+        guard Sys.live else { return nil }
         var id: CGWindowID = 0
         return (_AXUIElementGetWindow(self, &id) == .success && id != 0) ? id : nil
     }
@@ -49,6 +56,7 @@ extension AXUIElement {
     }
 
     func setPosition(_ point: CGPoint) {
+        guard Sys.live, point.x.isFinite, point.y.isFinite else { return }
         var p = point
         if let v = AXValueCreate(.cgPoint, &p) {
             AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, v)
@@ -56,6 +64,7 @@ extension AXUIElement {
     }
 
     func setSize(_ size: CGSize) {
+        guard Sys.live, size.width.isFinite, size.height.isFinite else { return }
         var s = size
         if let v = AXValueCreate(.cgSize, &s) {
             AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, v)
@@ -63,15 +72,18 @@ extension AXUIElement {
     }
 
     func set(_ attr: String, _ value: CFTypeRef) {
+        guard Sys.live else { return }
         AXUIElementSetAttributeValue(self, attr as CFString, value)
     }
 
     func isSettable(_ attr: String) -> Bool {
+        guard Sys.live else { return false }
         var settable = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(self, attr as CFString, &settable) == .success && settable.boolValue
     }
 
     func perform(_ action: String) {
+        guard Sys.live else { return }
         AXUIElementPerformAction(self, action as CFString)
     }
 }
@@ -80,6 +92,7 @@ enum AXFrame {
     /// Sets a window frame. "AXEnhancedUserInterface" (enabled by some apps / assistive tools) makes
     /// resizing animated and unreliable, so it is switched off for the duration of the change.
     static func set(_ element: AXUIElement, pid: pid_t, frame: CGRect) {
+        guard Sys.live else { return }
         let app = AXUIElementCreateApplication(pid)
         let enhanced = app.bool("AXEnhancedUserInterface") ?? false
         if enhanced { app.set("AXEnhancedUserInterface", kCFBooleanFalse) }

@@ -12,7 +12,7 @@ Usage:
   staggerd --version
 
 Commands (as in i3): focus, move, workspace, split, layout, fullscreen, floating,
-kill, resize, mode, balance, exec, reload, restart, exit, get_workspaces, get_tree.
+kill, resize, mode, balance, exec, lock, reload, restart, exit, get_workspaces, get_tree.
 Config file: ~/.config/staggerd/config  (override with $STAGGERD_CONFIG)
 """
 
@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         KeyRemap.clear()
     }
 }
+
+// Writing to a closed terminal or socket must not kill the window manager.
+signal(SIGPIPE, SIG_IGN)
 
 let arguments = CommandLine.arguments
 let invokedName = (arguments.first.map { ($0 as NSString).lastPathComponent }) ?? "staggerd"
@@ -77,8 +80,13 @@ if arguments.count > 1 {
     }
 }
 
-if IPCClient.isServerRunning() {
-    FileHandle.standardError.write("staggerd is already running\n".data(using: .utf8)!)
+// One instance per user: a lock file decides, so two instances started at the same moment
+// cannot both win, and a stale socket is no obstacle.
+if !WindowManager.shared.ipc.acquireLock() {
+    let why = IPCClient.isServerRunning()
+        ? "staggerd is already running"
+        : "staggerd could not take its lock in \(IPCPaths.directory) (already running, or the directory is not private to you)"
+    FileHandle.standardError.write(Data("\(why)\n".utf8))
     exit(1)
 }
 

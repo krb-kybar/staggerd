@@ -52,7 +52,10 @@ final class WindowManager {
     let statusBar = StatusBar()
     let overlays = Overlays()
     let launcher = Launcher()
-    let ipc = IPCServer()
+    let ipc = IPCServer { command in
+        // Commands from the socket run on the main thread, like key bindings do.
+        DispatchQueue.main.sync { WindowManager.shared.run(command) }
+    }
 
     // MARK: - Derived state
 
@@ -95,10 +98,12 @@ final class WindowManager {
         }
         isInitialScan = false
 
+        keyboard.setMouseTracking(config.focusFollowsMouse)
         if !keyboard.start() {
             logMsg("could not create the keyboard event tap; retrying (is Accessibility permission granted?)")
             keyboardRetryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
-                if self?.keyboard.start() == true {
+                if let self, self.keyboard.start() {
+                    self.keyboard.setMouseTracking(self.config.focusFollowsMouse)
                     t.invalidate()
                     logMsg("keyboard event tap installed")
                 }
@@ -202,14 +207,14 @@ final class WindowManager {
 
     func observe(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
-        guard pid != getpid(), app.activationPolicy == .regular else { return }
+        guard Sys.live, pid != getpid(), app.activationPolicy == .regular else { return }
         if observers[pid] == nil, let o = AppObserver(pid: pid) { observers[pid] = o }
         refreshApp(pid)
     }
 
     /// Re-reads the window list of one application and adds/removes windows accordingly.
     func refreshApp(_ pid: pid_t) {
-        guard started, pid != getpid() else { return }
+        guard Sys.live, started, pid != getpid() else { return }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               app.activationPolicy == .regular else {
             removeWindows(of: pid)
@@ -276,7 +281,8 @@ final class WindowManager {
         if mw.isFloating, isVisible(ws), let f = el.frame, !monitors.contains(where: { $0.frame.contains(f.center) }) {
             centerFloating(mw, on: monitorFor(ws))
         }
-        logMsg("managing", mw.debugName, "\"\(mw.title)\"", "on workspace", ws.name, mw.isFloating ? "(floating)" : "")
+        // Window titles are left out of the log on purpose: they name documents, sites and people.
+        logMsg("managing", mw.debugName, "on workspace", ws.name, mw.isFloating ? "(floating)" : "")
     }
 
     func shouldFloat(_ w: ManagedWindow) -> Bool {
@@ -315,7 +321,7 @@ final class WindowManager {
 
     /// Periodic safety net for missed notifications.
     func reconcileAll() {
-        guard started else { return }
+        guard Sys.live, started else { return }
         let apps = NSWorkspace.shared.runningApplications
         for app in apps where app.activationPolicy == .regular && app.processIdentifier != getpid() {
             if observers[app.processIdentifier] == nil { observe(app) } else { refreshApp(app.processIdentifier) }
@@ -422,7 +428,7 @@ final class WindowManager {
 
     /// Called whenever macOS reports a focus change (clicks, Cmd-Tab, app activation...).
     func syncFocusFromSystem(allowSwitch: Bool) {
-        guard started, let app = NSWorkspace.shared.frontmostApplication else { return }
+        guard Sys.live, started, let app = NSWorkspace.shared.frontmostApplication else { return }
         let pid = app.processIdentifier
         guard pid != getpid() else { return }
         let axApp = AXUIElementCreateApplication(pid)
@@ -455,14 +461,14 @@ final class WindowManager {
         guard let ws = w.workspace else { return }
         markFocused(w)
         if !isVisible(ws) { show(ws, focus: false) }
-        if !SkyLight.focus(pid: w.pid, windowID: w.id) {
+        if Sys.live, !SkyLight.focus(pid: w.pid, windowID: w.id) {
             if let app = NSRunningApplication(processIdentifier: w.pid) {
                 _ = app.activate(options: [.activateIgnoringOtherApps])
             }
         }
         w.element.set(kAXMainAttribute, kCFBooleanTrue)
         w.element.perform(kAXRaiseAction)
-        if config.mouseFollowsFocus, !w.isFloating, let f = w.expectedFrame, !f.contains(Coords.mouseLocation()) {
+        if Sys.live, config.mouseFollowsFocus, !w.isFloating, let f = w.expectedFrame, !f.contains(Coords.mouseLocation()) {
             CGWarpMouseCursorPosition(f.center)
         }
         lastMouseWindowID = w.id
@@ -675,8 +681,10 @@ final class WindowManager {
     // MARK: - Lifecycle
 
     func reload() {
+        guard Sys.live else { return }
         config = Config.load()
         KeyRemap.apply(config.keyRemaps)
+        keyboard.setMouseTracking(config.focusFollowsMouse)
         for cmd in config.alwaysExecs { spawn(cmd) }
         if config.modes[mode] == nil { mode = "default" }
         overlays.reset()
@@ -691,6 +699,7 @@ final class WindowManager {
     }
 
     func quit() {
+        guard Sys.live else { return }
         logMsg("exiting, restoring windows")
         restoreAllWindows()
         ipc.stop()

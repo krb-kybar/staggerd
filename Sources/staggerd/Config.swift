@@ -47,11 +47,50 @@ final class Config {
                 logMsg("could not write default config:", error)
             }
         }
-        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? defaultConfig
         let c = Config()
-        c.parse(text)
+        switch read(url) {
+        case .success(let text):
+            c.parse(text)
+        case .failure(let problem):
+            // The config can run shell commands, so a file that someone else can change is
+            // not loaded at all. The built-in defaults keep the keyboard usable meanwhile.
+            c.parse(defaultConfig)
+            c.errors.insert("\(url.path): \(problem.reason) Using the built-in defaults instead.", at: 0)
+        }
         for e in c.errors { logMsg("config:", e) }
         return c
+    }
+
+    struct Refused: Error {
+        let reason: String
+    }
+
+    static let maxFileBytes = 1 << 20
+    static let maxVariableLength = 4096
+
+    /// Reads the config, refusing a file that another user owns or may write to (symlinks
+    /// are followed; what counts is the file that would actually be read).
+    static func read(_ url: URL) -> Result<String, Refused> {
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return .failure(Refused(reason: "cannot be opened.")) }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            return .failure(Refused(reason: "is not a regular file."))
+        }
+        guard st.st_uid == getuid() else {
+            return .failure(Refused(reason: "belongs to another user."))
+        }
+        guard st.st_mode & 0o022 == 0 else {
+            return .failure(Refused(reason: "is writable by other users (fix with: chmod go-w)."))
+        }
+        guard st.st_size <= off_t(maxFileBytes) else {
+            return .failure(Refused(reason: "is larger than 1 MB."))
+        }
+        guard let bytes = IPCPaths.readAll(fd, limit: maxFileBytes) else {
+            return .failure(Refused(reason: "cannot be read."))
+        }
+        return .success(String(decoding: bytes, as: UTF8.self))
     }
 
     func floatingRule(for w: ManagedWindow) -> Bool? {
@@ -97,6 +136,11 @@ final class Config {
                     continue
                 }
                 let value = substitute(CommandParser.remainder(trimmed, after: 2))
+                // Variables that refer to variables could otherwise grow without bound.
+                guard value.utf8.count <= Config.maxVariableLength, toks[1].count > 1 else {
+                    errors.append("line \(lineNo): variable \(toks[1]) is empty-named or its value is too long")
+                    continue
+                }
                 vars.removeAll { $0.0 == toks[1] }
                 vars.append((toks[1], value))
                 vars.sort { $0.0.count > $1.0.count }
@@ -104,6 +148,10 @@ final class Config {
             }
 
             let line = substitute(trimmed)
+            guard line.utf8.count <= 4 * Config.maxVariableLength else {
+                errors.append("line \(lineNo): line too long")
+                continue
+            }
             let tokens = CommandParser.tokenize(line)
             guard let head = tokens.first else { continue }
             let arg1 = tokens.count > 1 ? tokens[1].lowercased() : nil
@@ -140,28 +188,30 @@ final class Config {
 
             case "gaps":
                 guard tokens.count >= 2 else { continue }
-                if let v = Double(tokens[1]) {
-                    innerGap = CGFloat(v); outerGap = CGFloat(v)
-                } else if tokens.count >= 3, let v = Double(tokens[2]) {
+                if let v = Sanitize.number(tokens[1], in: 0...500) {
+                    innerGap = v; outerGap = v
+                } else if tokens.count >= 3, let v = Sanitize.number(tokens[2], in: 0...500) {
                     switch arg1 ?? "" {
-                    case "inner": innerGap = CGFloat(v)
-                    case "outer", "horizontal", "vertical", "top", "bottom", "left", "right": outerGap = CGFloat(v)
+                    case "inner": innerGap = v
+                    case "outer", "horizontal", "vertical", "top", "bottom", "left", "right": outerGap = v
                     default: errors.append("line \(lineNo): unknown gaps type")
                     }
+                } else {
+                    errors.append("line \(lineNo): gaps needs a number")
                 }
 
             case "default_border", "new_window":
                 if arg1 == "none" {
                     borderWidth = 0
-                } else if tokens.count >= 3, let v = Double(tokens[2]) {
-                    borderWidth = CGFloat(v)
+                } else if tokens.count >= 3, let v = Sanitize.number(tokens[2], in: 0...100) {
+                    borderWidth = v
                 }
 
             case "border_radius":
-                if let a = arg1, let v = Double(a) { borderRadius = CGFloat(v) }
+                if let a = arg1, let v = Sanitize.number(a, in: 0...200) { borderRadius = v }
 
             case "tab_height":
-                if let a = arg1, let v = Double(a) { tabHeight = CGFloat(max(v, 12)) }
+                if let a = arg1, let v = Sanitize.number(a, in: 12...200) { tabHeight = v }
 
             case "client.focused":
                 // border background text indicator child_border
@@ -212,17 +262,14 @@ final class Config {
                 let target = CommandParser.tokenize(parsed.1.replacingOccurrences(of: "→", with: " "))
                     .filter { !["workspace", "number", "→"].contains($0.lowercased()) }
                     .joined(separator: " ")
-                if target.isEmpty {
-                    errors.append("line \(lineNo): assign needs a workspace")
+                if let name = Sanitize.workspaceName(target) {
+                    assignRules.append((parsed.0, name))
                 } else {
-                    assignRules.append((parsed.0, target))
+                    errors.append("line \(lineNo): assign needs a workspace")
                 }
 
             case "exec", "exec_always":
-                var cmd = CommandParser.remainder(line, after: 1)
-                if cmd.hasPrefix("--no-startup-id") {
-                    cmd = String(cmd.dropFirst("--no-startup-id".count)).trimmingCharacters(in: .whitespaces)
-                }
+                let cmd = Spawner.command(fromExecArguments: CommandParser.remainder(line, after: 1))
                 if head.lowercased() == "exec" { startupExecs.append(cmd) } else { alwaysExecs.append(cmd) }
 
             case "remap":
@@ -263,7 +310,9 @@ set $mod alt
 #   iTerm2:    set $term open -na iTerm
 #   Alacritty: set $term open -na Alacritty
 #   Kitty:     set $term open -na kitty
-set $term osascript -e 'tell application "Terminal" to do script ""' -e 'tell application "Terminal" to activate'
+# The default opens a new Terminal window without scripting Terminal, so no Automation
+# permission is involved.
+set $term open -a Terminal ~
 
 # ------------------------------------------------------------------ appearance
 gaps inner 8
@@ -305,6 +354,10 @@ for_window [title="Picture[- ]in[- ]Picture"] floating enable
 
 # Commands run once at startup (exec) or on every reload (exec_always)
 # exec open -a "Safari"
+#
+# Commands are started WITHOUT staggerd's Accessibility permission, so they cannot send
+# keystrokes or control other apps on staggerd's behalf (osascript "System Events" tricks
+# will not work here). To lock the screen, use the built-in command below.
 
 # ------------------------------------------------------------------ key bindings
 bindsym $mod+Return exec $term
@@ -391,6 +444,8 @@ bindsym $mod+Shift+period move workspace to output next
 bindsym $mod+Shift+c reload
 bindsym $mod+Shift+r restart
 bindsym $mod+Shift+e exit
+# lock the screen now (like Ctrl+Cmd+Q); needs no extra permission
+bindsym $mod+Shift+x lock
 
 # resize mode
 bindsym $mod+r mode "resize"

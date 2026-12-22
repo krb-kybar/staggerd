@@ -130,6 +130,9 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if name == query { return 0 }
         if name.hasPrefix(query) { return 1 }
         if let r = name.range(of: query) {
+            // hasPrefix and range(of:) are different implementations; if they ever disagree
+            // about a match at the very start, there is no character before it to look at.
+            guard r.lowerBound > name.startIndex else { return 1 }
             let before = name[name.index(before: r.lowerBound)]
             return before.isLetter || before.isNumber ? 3 : 2
         }
@@ -139,6 +142,16 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             rest = rest[rest.index(after: i)...]
         }
         return 4
+    }
+
+    /// The shell command for a program picked from the list. The name is a file name found
+    /// in a $PATH directory, so it is quoted: a file called `x; other-command` must run as a
+    /// program of that name, not as two commands. Arguments typed after the name are kept
+    /// as typed, as dmenu_run does.
+    static func commandLine(for name: String, typed text: String) -> String {
+        let quoted = Sanitize.shellQuote(name)
+        guard text.lowercased().hasPrefix(name.lowercased() + " "), text.count > name.count else { return quoted }
+        return quoted + " " + text.dropFirst(name.count).trimmingCharacters(in: .whitespaces)
     }
 
     private func moveSelection(_ delta: Int) {
@@ -154,8 +167,7 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         switch item {
         case .app(_, let url): onLaunchApp?(url)
         case .command(let c):
-            // Keep arguments the user typed after the command name, as dmenu_run does.
-            onRunCommand?(text.lowercased().hasPrefix(c.lowercased() + " ") ? text : c)
+            onRunCommand?(Launcher.commandLine(for: c, typed: text))
         case nil:
             if !text.isEmpty { onRunCommand?(text) } else { onCancel?() }
         }

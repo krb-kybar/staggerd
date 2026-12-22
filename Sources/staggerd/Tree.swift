@@ -28,7 +28,7 @@ final class ManagedWindow {
     }
 
     var title: String { element.title ?? "" }
-    var debugName: String { "\(appName) #\(id)" }
+    var debugName: String { "\(Sanitize.line(appName, maxLength: 80)) #\(id)" }
 }
 
 enum Layout: String {

@@ -59,6 +59,7 @@ struct KeyRemap: Equatable {
     /// Installs `remaps`, replacing any user key mapping. Does nothing when there are none and
     /// staggerd never installed any, so mappings set by other tools are left alone.
     static func apply(_ remaps: [KeyRemap]) {
+        guard Sys.live else { return }
         if remaps.isEmpty && !applied { return }
         let entries = remaps.map {
             "{\"HIDKeyboardModifierMappingSrc\":\($0.from),\"HIDKeyboardModifierMappingDst\":\($0.to)}"

@@ -7,7 +7,8 @@ extension WindowManager {
         guard started else { return "staggerd is not ready (Accessibility permission missing?)" }
         var results: [String] = []
         for segment in CommandParser.splitChain(input) {
-            let r = execute(segment)
+            // Answers quote the input and other apps' names: no escape sequences on the way out.
+            let r = Sanitize.text(execute(segment))
             if !r.isEmpty { results.append(r) }
         }
         scheduleLayout()
@@ -24,12 +25,11 @@ extension WindowManager {
 
         switch first {
         case "exec", "exec_always":
-            var rest = String(line.dropFirst(first.count)).trimmingCharacters(in: .whitespaces)
-            if rest.hasPrefix("--no-startup-id") {
-                rest = String(rest.dropFirst("--no-startup-id".count)).trimmingCharacters(in: .whitespaces)
-            }
-            spawn(rest)
+            spawn(Spawner.command(fromExecArguments: CommandParser.remainder(line, after: 1)))
             return ""
+        case "lock":
+            guard Sys.live else { return "" }
+            return ScreenLock.lock() ? "" : "error: this macOS version offers no way to lock the screen without extra permissions"
         case "launcher": return cmdLauncher(args)
         case "focus": return cmdFocus(args)
         case "move": return cmdMove(args, rawArgs)
@@ -65,28 +65,17 @@ extension WindowManager {
         }
     }
 
+    /// Starts a shell command, always without staggerd's permissions.
     func spawn(_ command: String) {
-        guard !command.isEmpty else { return }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", command]
-        var env = ProcessInfo.processInfo.environment
-        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        env["PATH"] = (env["PATH"].map { "\($0):" } ?? "") + extra
-        p.environment = env
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        do {
-            try p.run()
-        } catch {
-            logMsg("exec failed:", command, error)
-        }
+        guard Sys.live else { return }
+        Spawner.run(command)
     }
 
     private func cmdLauncher(_ a: [String]) -> String {
         guard let source = Launcher.Source(rawValue: a.first ?? "apps") else {
             return "launcher: expected apps, commands or all"
         }
+        guard Sys.live else { return "" }
         if launcher.isOpen {
             launcher.close()
             return ""
@@ -269,7 +258,7 @@ extension WindowManager {
         guard !a.isEmpty else { return "move: missing argument" }
 
         if let dir = Direction(rawValue: a[0]) {
-            let amount = a.count > 1 ? CGFloat(Double(a[1]) ?? 20) : 20
+            let amount = a.count > 1 ? (Sanitize.number(a[1], in: -10_000...10_000) ?? 20) : 20
             moveDirection(dir, floatingAmount: amount)
             return ""
         }
@@ -473,6 +462,10 @@ extension WindowManager {
     // MARK: - workspace
 
     func resolveWorkspaceName(_ a: [String], _ raw: [String]) -> String? {
+        rawWorkspaceName(a, raw).flatMap(Sanitize.workspaceName)
+    }
+
+    private func rawWorkspaceName(_ a: [String], _ raw: [String]) -> String? {
         guard let first = a.first else { return nil }
         switch first {
         case "next", "next_on_output": return relativeWorkspace(1)?.name
@@ -644,9 +637,9 @@ extension WindowManager {
         var ppt: CGFloat?
         var i = 2
         while i < a.count {
-            if let v = Double(a[i]) {
+            if let v = Sanitize.number(a[i], in: 0...10_000) {
                 let unit = i + 1 < a.count ? a[i + 1] : "px"
-                if unit == "ppt" { ppt = CGFloat(v) } else { px = CGFloat(v) }
+                if unit == "ppt" { ppt = min(v, 100) } else { px = v }
             }
             i += 1
         }
@@ -730,12 +723,12 @@ extension WindowManager {
             if let ws = n as? Workspace {
                 out.append("\(pad)workspace \"\(ws.name)\" [\(ws.layout.rawValue)]\(isVisible(ws) ? " (visible)" : "")")
                 for c in ws.children { walk(c, depth + 1) }
-                for f in ws.floating { out.append("\(pad)  floating: \(f.debugName) \"\(f.title)\"") }
+                for f in ws.floating { out.append("\(pad)  floating: \(f.debugName) \"\(Sanitize.line(f.title))\"") }
             } else if let c = n as? Container {
                 out.append("\(pad)\(c.layout.rawValue) \(pct(c.fraction))")
                 for k in c.children { walk(k, depth + 1) }
             } else if let w = n as? WindowNode {
-                out.append("\(pad)\(w.window.debugName) \"\(w.window.title)\" \(pct(w.fraction))")
+                out.append("\(pad)\(w.window.debugName) \"\(Sanitize.line(w.window.title))\" \(pct(w.fraction))")
             }
         }
         for ws in workspaces { walk(ws, 0) }

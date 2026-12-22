@@ -12,6 +12,12 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
             ]
-        )
+        ),
+        // Unit and fuzz tests: `swift test` (see "Testing" in the README).
+        .testTarget(
+            name: "staggerdTests",
+            dependencies: ["staggerd"],
+            path: "Tests/staggerdTests"
+        ),
     ]
 )
