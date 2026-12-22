@@ -113,6 +113,20 @@ import Testing
         #expect(r.endHold(hold, now: KeyRouter.holdLimit).isEmpty)
     }
 
+    /// What the timer does: it ends the hold, and the late command then finds nothing.
+    @Test func anExpiredHoldKeepsNoKeys() throws {
+        var r = router()
+        guard case .run(_, let hold?) = r.route(try key(i, .maskCommand), now: 0) else {
+            Issue.record("no hold")
+            return
+        }
+        let typed = try key(s)
+        #expect(r.route(typed, now: 1) == .swallow)
+        #expect(r.endHold(hold, now: KeyRouter.holdLimit).isEmpty)
+        #expect(r.endHold(hold, now: 1).isEmpty)
+        #expect(r.route(typed, now: 1) == .pass)
+    }
+
     @Test func pressingTheLauncherKeyAgainCancelsTheHold() throws {
         var r = router()
         guard case .run(_, let first?) = r.route(try key(i, .maskCommand), now: 0) else {
@@ -176,5 +190,22 @@ import Testing
     @Test func aScreenThatStaysOpenIsReported() async {
         let never = await confirm(tries: 5, lockedAfter: .max)
         #expect(!never.locked && never.checks == 5)
+    }
+}
+
+@Suite struct LauncherChoiceTests {
+    private let items: [Launcher.Item] = [
+        .app(name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app")), .command("git"), .command("ls"),
+    ]
+
+    @Test func aProgramNameMayBeFollowedByArguments() {
+        #expect(Launcher.program(in: items, typed: "git status")?.name == "git")
+        #expect(Launcher.program(in: items, typed: "ls")?.name == "ls")
+    }
+
+    @Test func textThatNamesNoProgramIsNotRun() {
+        for text in ["", " ", "gti status", "git; true", "$(ls)", "Safari now", "GIT status"] {
+            #expect(Launcher.program(in: items, typed: text) == nil, "\(text)")
+        }
     }
 }

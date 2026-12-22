@@ -75,7 +75,8 @@ enum Spawner {
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
 
         guard let disclaim, disclaim(&attr, 1) == 0 else {
-            logMsg("exec refused: cannot start a command without staggerd's permissions on this macOS:", command)
+            // The command itself is never logged: text typed into the launcher may hold secrets.
+            logMsg("exec refused: cannot start a command without staggerd's permissions on this macOS")
             return nil
         }
 
@@ -91,7 +92,7 @@ enum Spawner {
         var pid: pid_t = 0
         let rc = posix_spawn(&pid, "/bin/sh", &actions, &attr, argv, envp)
         guard rc == 0 else {
-            logMsg("exec failed (\(String(cString: strerror(rc)))):", command)
+            logMsg("exec failed:", String(cString: strerror(rc)))
             return nil
         }
         reap(pid, onExit)

@@ -106,7 +106,7 @@ Cmd+F, Cmd+W and Cmd+R keep their usual meaning.
 
 | Keys | Action |
 |---|---|
-| `$mod+i` | Launcher: type to filter, Tab/arrows to select, Return to open, Shift+Return to run the typed text as a shell command, Esc to cancel |
+| `$mod+i` | Launcher: type to filter, Tab/arrows to select, Return to open (a program name may be followed by arguments; nothing happens without a match), Shift+Return to run the typed text as a shell command, Esc to cancel |
 | `$mod+Shift+q` | Close the focused window (or container) |
 | `$mod+h/j/k/l` or arrows | Move focus left/down/up/right |
 | `$mod+Shift+h/j/k/l` or arrows | Move the window |

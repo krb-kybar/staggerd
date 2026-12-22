@@ -252,10 +252,17 @@ final class KeyboardHook {
     fileprivate func route(_ event: CGEvent) -> KeyRouter.Action {
         lock.lock()
         defer { lock.unlock() }
-        return router.route(event, now: ProcessInfo.processInfo.systemUptime)
+        let action = router.route(event, now: ProcessInfo.processInfo.systemUptime)
+        if case .run(_, let hold?) = action {
+            // The router looks at its time limit only when something happens. This throws the
+            // held keys away even if no key follows and the main thread is stuck. It does
+            // nothing if the hold has ended by then.
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + KeyRouter.holdLimit) { [self] in
+                _ = endHold(hold)
+            }
+        }
+        return action
     }
-
-    // MARK: - main thread
 
     func commandFinished() {
         lock.lock()

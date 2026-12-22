@@ -4,7 +4,8 @@ import AppKit
 /// applications (and optionally executables on $PATH) as you type.
 ///
 /// Keys: type to filter, Tab / Shift+Tab / Up / Down / Ctrl+N / Ctrl+P to change the selection,
-/// Return to launch it, Shift+Return to run the typed text as a shell command, Escape to cancel.
+/// Return to launch it (a program name may be followed by arguments), Shift+Return to run the
+/// typed text as a shell command, Escape to cancel. Return does nothing when there is no match.
 final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     enum Source: String {
         case apps, commands, all
@@ -173,6 +174,17 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return quoted + " " + text.dropFirst(name.count).trimmingCharacters(in: .whitespaces)
     }
 
+    /// The program named by the first word of `text`, for "git status": with arguments after
+    /// it, the text as a whole matches no item. Only an exact name counts, so that a typo is
+    /// never handed to the shell.
+    static func program(in items: [Item], typed text: String) -> Item? {
+        guard let word = text.split(separator: " ").first else { return nil }
+        return items.first {
+            if case .command(let c) = $0 { return c == word }
+            return false
+        }
+    }
+
     private func moveSelection(_ delta: Int) {
         guard !matches.isEmpty else { return }
         selected = (selected + delta + matches.count) % matches.count
@@ -181,14 +193,19 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func accept(raw: Bool) {
         let text = (field?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
-        let item: Item? = raw ? nil : (matches.indices.contains(selected) ? matches[selected] : nil)
+        if raw {
+            close()
+            if text.isEmpty { onCancel?() } else { onRunCommand?(text) }
+            return
+        }
+        let match = matches.indices.contains(selected) ? matches[selected] : nil
+        // Without a match the bar stays open, so that a typo can be corrected.
+        guard let item = match ?? Launcher.program(in: items, typed: text) else { return }
         close()
         switch item {
         case .app(_, let url): onLaunchApp?(url)
         case .command(let c):
             onRunCommand?(Launcher.commandLine(for: c, typed: text))
-        case nil:
-            if !text.isEmpty { onRunCommand?(text) } else { onCancel?() }
         }
     }
 
