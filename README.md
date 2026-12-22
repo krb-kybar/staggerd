@@ -20,6 +20,7 @@ config file, and it offers an `i3-msg` equivalent called `staggerd-msg`.
   - Drop a window onto another window to swap them.
   - Optional `focus_follows_mouse` and `mouse_warping`.
 - A menu bar indicator (`1 [2] (3) 4`) that colors workspaces by monitor, red, green, blue left to right, and also shows the current binding mode
+- A dmenu-style **launcher** (`$mod+d`) for applications and `$PATH` commands
 - `assign` rules, plus `exec` / `exec_always` to run commands
 - An IPC socket for scripting: `staggerd-msg <command>`
 - When staggerd quits or crashes, your windows come back on screen
@@ -104,6 +105,7 @@ it for real until you next log in.
 | Keys | Action |
 |---|---|
 | `$mod+Return` | New Terminal window |
+| `$mod+d` | Launcher: type to filter, Tab/arrows to select, Return to open, Shift+Return to run the typed text as a shell command, Esc to cancel |
 | `$mod+Shift+q` | Close the focused window (or container) |
 | `$mod+h/j/k/l` or arrows | Move focus left/down/up/right |
 | `$mod+Shift+h/j/k/l` or arrows | Move the window |
@@ -200,6 +202,7 @@ balance
 kill
 mode "<name>"
 exec <shell command>
+launcher [apps|commands|all]
 reload | restart | exit
 get_workspaces | get_tree | get_version
 ```
@@ -257,6 +260,7 @@ Sources/staggerd/
   AX.swift               Accessibility API helpers and observers
   SkyLight.swift         reliable window focusing
   Overlays.swift         focus border and tab bars
+  Launcher.swift         dmenu-style application runner
   StatusBar.swift        menu bar item
   IPC.swift              Unix socket server and staggerd-msg client
 install.sh / uninstall.sh

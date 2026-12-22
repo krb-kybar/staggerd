@@ -30,6 +30,7 @@ extension WindowManager {
             }
             spawn(rest)
             return ""
+        case "launcher": return cmdLauncher(args)
         case "focus": return cmdFocus(args)
         case "move": return cmdMove(args, rawArgs)
         case "workspace": return cmdWorkspace(rawArgs)
@@ -80,6 +81,34 @@ extension WindowManager {
         } catch {
             logMsg("exec failed:", command, error)
         }
+    }
+
+    private func cmdLauncher(_ a: [String]) -> String {
+        guard let source = Launcher.Source(rawValue: a.first ?? "apps") else {
+            return "launcher: expected apps, commands or all"
+        }
+        if launcher.isOpen {
+            launcher.close()
+            return ""
+        }
+        launcher.onLaunchApp = { url in
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, error in
+                if let error { logMsg("launcher: could not open", url.path, error) }
+            }
+        }
+        launcher.onRunCommand = { [weak self] cmd in self?.spawn(cmd) }
+        launcher.onCancel = { [weak self] in
+            // Hand keyboard focus back to the window that had it.
+            if let self, let w = self.focusedWindow { self.focusWindow(w) }
+        }
+        let style = Launcher.Style(background: config.tabInactiveColor,
+                                   text: config.tabInactiveTextColor,
+                                   selectedBackground: config.tabActiveColor,
+                                   selectedText: config.tabActiveTextColor)
+        launcher.show(on: focusedMonitor.visibleFrame, source: source, style: style)
+        return ""
     }
 
     func currentTarget() -> FocusTarget {

@@ -51,6 +51,7 @@ final class WindowManager {
     let keyboard = KeyboardHook()
     let statusBar = StatusBar()
     let overlays = Overlays()
+    let launcher = Launcher()
     let ipc = IPCServer()
 
     // MARK: - Derived state
@@ -553,7 +554,8 @@ final class WindowManager {
 
     /// Called from the event tap for every key press. Returns true to swallow the key.
     func handleKey(code: UInt16, flags: CGEventFlags) -> Bool {
-        guard started, let bindings = config.modes[mode] else { return false }
+        // While the launcher is open, every key goes to it.
+        guard started, !launcher.isOpen, let bindings = config.modes[mode] else { return false }
         let mods = flags.intersection(KeyMap.relevantModifiers)
         for b in bindings where b.keyCode == code && b.modifiers == mods {
             let cmd = b.command

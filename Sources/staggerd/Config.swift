@@ -308,6 +308,12 @@ for_window [title="Picture[- ]in[- ]Picture"] floating enable
 
 # ------------------------------------------------------------------ key bindings
 bindsym $mod+Return exec $term
+
+# dmenu-style runner: type to filter, Tab/arrows to select, Return to launch,
+# Shift+Return to run the typed text as a shell command, Escape to cancel.
+# "launcher apps" lists applications, "launcher commands" lists programs on $PATH
+# (like dmenu_run), "launcher all" lists both.
+bindsym $mod+d launcher apps
 bindsym $mod+Shift+q kill
 
 # change focus
