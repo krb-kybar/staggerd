@@ -52,10 +52,6 @@ final class WindowManager {
     let statusBar = StatusBar()
     let overlays = Overlays()
     let launcher = Launcher()
-    let ipc = IPCServer { command in
-        // Commands from the socket run on the main thread, like key bindings do.
-        DispatchQueue.main.sync { WindowManager.shared.run(command) }
-    }
 
     // MARK: - Derived state
 
@@ -109,7 +105,6 @@ final class WindowManager {
                 }
             }
         }
-        ipc.start()
         reconcileTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.reconcileAll()
         }
@@ -694,7 +689,7 @@ final class WindowManager {
         if config.modes[mode] == nil { mode = "default" }
         overlays.reset()
         applyLayoutNow()
-        logMsg("config reloaded (\(config.errors.count) error(s))")
+        logMsg("config re-applied (\(config.errors.count) error(s))")
     }
 
     func restart() {
@@ -707,7 +702,6 @@ final class WindowManager {
         guard Sys.live else { return }
         logMsg("exiting, restoring windows")
         restoreAllWindows()
-        ipc.stop()
         NSApp.terminate(nil)
     }
 

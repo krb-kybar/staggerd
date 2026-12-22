@@ -43,23 +43,28 @@ import Testing
         }
     }
 
-    @Test func treeOutputCannotCarryEscapeSequences() {
+    @Test func errorTextCannotCarryEscapeSequences() {
         let h = HeadlessWM()
-        h.addWindow(app: "Evil\u{1B}]0;pwned\u{7}\nApp")
-        h.addWindow(floating: true, app: "\u{202E}txt.exe")
-        let tree = h.wm.run("get_tree")
-        #expect(!Fuzz.hasControlCharacters(tree, multiline: true))
-        #expect(tree.contains("Evil]0;pwnedApp"))
-        #expect(!Fuzz.hasControlCharacters(h.wm.run("get_workspaces"), multiline: true))
+        h.addWindow()
+        for cmd in ["mode \u{1B}]0;pwned\u{7}", "focus \u{202E}txt.exe", "layout a\u{1B}[2Jb", "\u{7}\u{1B}[31mnosuch",
+                    "move bogus\u{2028}x"] {
+            let answer = h.wm.run(cmd)
+            #expect(answer != "ok")
+            #expect(!Fuzz.hasControlCharacters(answer, multiline: true), "\(answer.debugDescription)")
+        }
+        // The introspection commands went away with the socket: nothing reports window titles.
+        for cmd in ["get_tree", "get_workspaces", "get_version"] {
+            #expect(h.wm.run(cmd).hasPrefix("unknown command"))
+        }
     }
 
     /// Random command sequences against a window manager with invented windows: whatever
-    /// arrives over the socket, the tree must stay consistent and nothing may crash.
+    /// a binding says, the tree must stay consistent and nothing may crash.
     @Test func fuzzCommandSequences() {
         var rng = Fuzz.rng(9)
         let dirs = ["left", "right", "up", "down"]
         let words = ["focus", "move", "workspace", "split", "layout", "fullscreen", "floating", "kill", "resize", "balance",
-                     "mode", "reload", "restart", "exit", "nop", "get_workspaces", "get_tree", "get_version", "exec",
+                     "mode", "reload", "restart", "exit", "nop", "exec",
                      "exec_always", "launcher", "container", "window", "to", "output", "number", "next", "prev",
                      "back_and_forth", "current", "parent", "child", "mode_toggle", "tiling", "position", "center",
                      "toggle", "all", "enable", "disable", "grow", "shrink", "width", "height", "px", "ppt", "or",
@@ -87,7 +92,7 @@ import Testing
             case 13: return "move workspace to output " + (dirs + ["next", "prev", "1", "2", "9"]).randomElement(using: &rng)!
             case 14: return "move container to output " + (dirs + ["next", "prev"]).randomElement(using: &rng)!
             case 15: return "workspace " + ["next", "prev", "back_and_forth", "current"].randomElement(using: &rng)!
-            case 16: return ["balance", "kill", "nop", "get_tree", "get_workspaces", "reload", "restart", "exit",
+            case 16: return ["balance", "kill", "nop", "reload", "restart", "exit",
                              "move position center", "exec true", "launcher apps"].randomElement(using: &rng)!
             case 17: return "mode " + ["default", "\"resize\"", "nosuch"].randomElement(using: &rng)!
             case 18, 19: // random words from the command vocabulary
@@ -100,7 +105,7 @@ import Testing
 
         for round in 0..<(250 * Fuzz.scale) {
             let h = HeadlessWM(monitors: Int.random(in: 1...3, using: &rng))
-            h.wm.config.parse(Config.defaultConfig)
+            h.wm.config.parse(Config.builtIn)
             if round % 3 == 0 { h.wm.config.defaultLayout = [.tabbed, .stacked, .splitv].randomElement(using: &rng)! }
             var history: [String] = []
             for _ in 0..<120 {

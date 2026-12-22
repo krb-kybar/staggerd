@@ -4,7 +4,7 @@ import Testing
 @testable import staggerd
 
 /// Every suite touches this first. With `Sys.live` off, nothing in the tests moves a window,
-/// changes the key mapping, reads the user's config, writes the log or starts a program
+/// changes the key mapping, writes the log or starts a program
 /// through the window manager.
 let headless: Void = {
     Sys.live = false
@@ -184,7 +184,7 @@ final class HeadlessWM {
     }
 }
 
-/// A scratch directory with a short path (Unix socket paths are limited to 103 bytes).
+/// A scratch directory private to this user.
 func makeScratchDirectory() -> String {
     let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("sdt-\(UInt32.random(in: 0...UInt32.max))")
     try! FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

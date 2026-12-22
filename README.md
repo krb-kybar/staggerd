@@ -3,7 +3,8 @@
 An i3-style tiling window manager for macOS, written in Swift with no third-party dependencies.
 
 It uses i3's tree model (split, tabbed and stacked containers), i3 commands and an i3-like
-config file, and it offers an `i3-msg` equivalent called `staggerd-msg`.
+config. The config is compiled into the binary: staggerd reads no config file and opens no
+socket, so no other program can give it commands.
 
 ## Features
 
@@ -20,9 +21,8 @@ config file, and it offers an `i3-msg` equivalent called `staggerd-msg`.
   - Drop a window onto another window to swap them.
   - Optional `focus_follows_mouse` and `mouse_warping`.
 - A menu bar indicator (`1 [2] (3) 4`) that colors workspaces by monitor, red, green, blue left to right, and also shows the current binding mode
-- A dmenu-style **launcher** (`$mod+d`) for applications and `$PATH` commands
+- A dmenu-style **launcher** (`$mod+i`) for applications and `$PATH` commands
 - `assign` rules, plus `exec` / `exec_always` to run commands
-- An IPC socket for scripting: `staggerd-msg <command>`
 - When staggerd quits or crashes, your windows come back on screen
 
 ## Installation
@@ -49,7 +49,7 @@ Requirements: macOS 13 or later, on Apple Silicon or Intel.
    - builds a release binary (`--test` runs the unit and fuzz tests first)
    - wraps it in `~/Applications/staggerd.app` (a menu bar app without a Dock icon)
    - signs the app ad hoc with the hardened runtime
-   - links `staggerd-msg` into `~/.local/bin`
+   - checks the built-in config and links `staggerd` into `~/.local/bin`
    - prints which permissions this build asks for, then asks for them (next step)
 
    Run it as yourself, not with `sudo`.
@@ -64,13 +64,7 @@ Requirements: macOS 13 or later, on Apple Silicon or Intel.
    Accessibility is the only permission staggerd ever asks for. See
    [Security and permissions](#security-and-permissions).
 
-4. Put `~/.local/bin` on your `PATH` so that `staggerd-msg` works from the shell:
-
-   ```sh
-   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-   ```
-
-5. **Recommended macOS settings** (System Settings → Desktop & Dock):
+4. **Recommended macOS settings** (System Settings → Desktop & Dock):
    - Turn off **"Drag windows to screen edges to tile"** and **"Drag windows to menu bar to fill screen"**.
      On older macOS versions these may not exist.
    - Turn off **"Automatically rearrange Spaces based on most recent use"**.
@@ -91,58 +85,67 @@ removes the stale entries (`tccutil reset Accessibility io.github.staggerd`, and
 ./uninstall.sh
 ```
 
-Your windows are restored and the app, the LaunchAgent, the symlinks and staggerd's permission
-entries are removed. `~/.config/staggerd` is kept.
+Your windows are restored and the app, the LaunchAgent, the symlink and staggerd's permission
+entries are removed.
 
 ### Starting and stopping
 
 ```sh
 open ~/Applications/staggerd.app     # start
-staggerd-msg exit                    # quit (or use the menu bar item → Quit, or Alt+Shift+E)
+pkill -TERM -x staggerd              # quit (or use the menu bar item → Quit, or Cmd+Shift+E)
 ```
 
-If you installed with `--launch-at-login`, launchd restarts staggerd if it crashes. `exit` stops
-it for real until you next log in.
+Quitting any of these ways restores your windows first. If you installed with
+`--launch-at-login`, launchd restarts staggerd if it crashes; quitting stops it for real until
+you next log in.
 
-## Default key bindings
+## Key bindings
 
-`$mod` is **Option (Alt)**. To change it, edit `set $mod alt` in your config, for example to `cmd` or `ctrl+alt`.
+`$mod` is **Command**. The bindings follow i3's defaults, with a few moved so that Cmd+V,
+Cmd+F, Cmd+W and Cmd+R keep their usual meaning.
 
 | Keys | Action |
 |---|---|
-| `$mod+Return` | New Terminal window (`open -a Terminal ~`; needs no extra permission) |
-| `$mod+d` | Launcher: type to filter, Tab/arrows to select, Return to open, Shift+Return to run the typed text as a shell command, Esc to cancel |
+| `$mod+i` | Launcher: type to filter, Tab/arrows to select, Return to open, Shift+Return to run the typed text as a shell command, Esc to cancel |
 | `$mod+Shift+q` | Close the focused window (or container) |
 | `$mod+h/j/k/l` or arrows | Move focus left/down/up/right |
 | `$mod+Shift+h/j/k/l` or arrows | Move the window |
-| `$mod+b` / `$mod+v` | Make the next window open to the right / below |
+| `$mod+d` | Make the next window open below |
 | `$mod+e` | Toggle split orientation |
-| `$mod+w` / `$mod+s` | Tabbed / stacked layout |
-| `$mod+f` | Fullscreen toggle |
+| `$mod+s` | Stacked layout |
+| `$mod+Shift+d` | Fullscreen toggle |
 | `$mod+Shift+space` | Floating toggle |
-| `$mod+space` | Switch focus between tiling and floating windows |
-| `$mod+a` / `$mod+Shift+a` | Focus parent / child container |
-| `$mod+Shift+b` | Make all windows on the workspace the same size |
+| `$mod+space` | Switch focus between tiling and floating windows (takes Cmd+Space from Spotlight) |
+| `$mod+a` | Focus the parent container |
 | `$mod+1..0` | Switch to workspace 1..10 |
 | `$mod+Shift+1..0` | Move the window to workspace 1..10 |
-| `$mod+Tab` | Go back to the previous workspace |
-| `$mod+Ctrl+Left/Right` | Previous / next workspace |
-| `$mod+period` | Focus the next monitor |
-| `$mod+Shift+period` | Move the workspace to the next monitor |
-| `$mod+r` | Resize mode (h/j/k/l or arrows; Esc/Return to leave) |
-| `$mod+Shift+c` | Reload the config |
-| `$mod+Shift+r` | Restart (reload and rescan windows) |
-| `$mod+Shift+e` | Quit staggerd and restore all windows |
-| `$mod+Shift+x` | Lock the screen |
+| `Option+Shift+1..3` | Move the workspace to monitor 1..3 (numbered left to right) |
+| `$mod+u` | Lock the screen |
+| `$mod+Shift+c` | Re-apply the config (`exec_always` lines and key remaps) |
+| `$mod+Shift+r` | Restart (re-apply the config and rescan windows) |
+| `$mod+Shift+e` | Quit staggerd after a confirmation dialog, restoring all windows |
 
-Note: Option+letter normally types special characters such as `ˆ` and `∆`. staggerd only captures
-the combinations you bind, so all other Option shortcuts still work.
+Caps Lock is remapped to F10 while staggerd runs. There is no resize mode: drag the edge
+between two windows instead.
+
+**Known conflicts.** staggerd takes over every key it binds, so these macOS shortcuts do not
+work while it runs:
+
+- `cmd+space`: Spotlight. Give Spotlight another shortcut in System Settings → Keyboard →
+  Keyboard Shortcuts.
+- `cmd+s` (save), `cmd+e`, `cmd+a` (select all), `cmd+i` (italic, Get Info), `cmd+h` (hide),
+  `cmd+d`, `cmd+u`, `cmd+1–0` (switch tabs).
 
 ## Configuration
 
-The config file is `~/.config/staggerd/config`. It is created with the defaults on first run. You can
-also see the defaults with `staggerd --print-default-config`, and check your file with
-`staggerd --check-config`. To use another file, set `STAGGERD_CONFIG=/path/to/config`.
+The config lives in `Sources/staggerd/BuiltinConfig.swift` and is compiled into the binary.
+To change a binding, edit that file and run `./install.sh` again (it refuses to install a
+config with errors), then turn the Accessibility switch back on, as after any rebuild.
+`staggerd --print-config` prints the config of the installed build and `staggerd --check-config`
+checks it.
+
+There is deliberately no config file: `~/.config/staggerd/config` and `STAGGERD_CONFIG` are
+not read. A file would let any program that runs as you add key bindings and `exec` lines.
 
 Supported directives:
 
@@ -164,13 +167,12 @@ for_window [app="regex" title="regex" app_id="regex"] floating enable|disable
 assign [app="Slack"] 9
 remap <from-key> <to-key>       # e.g. remap capslock f10
 exec <shell command>            # once, at startup
-exec_always <shell command>     # at startup and on every reload
+exec_always <shell command>     # at startup and on every `reload`
 ```
 
 Numbers are clamped to sane ranges (gaps 0–500, border 0–100, radius 0–200, tab height 12–200);
-`nan` and `inf` are rejected. The config file must belong to you and must not be writable by
-your group or by others, and may be at most 1 MB; otherwise staggerd reports the problem
-under **Show Config Errors** and runs on the built-in defaults.
+`nan` and `inf` are rejected. Errors are listed by `staggerd --check-config` and under
+**Show Config Errors** in the menu bar.
 
 Criteria: `app` (also `class`) matches the application name, `title` matches the window title,
 and `app_id` matches the bundle identifier, for example `com.apple.Safari`. All criteria are
@@ -194,7 +196,7 @@ You can also give a raw HID usage, such as `0x700000039`.
 
 ## Commands
 
-You can use commands in `bindsym` lines or send them with `staggerd-msg`:
+Commands are used in `bindsym` lines. Nothing outside staggerd can send one:
 
 ```
 focus left|right|up|down|parent|child|mode_toggle|floating|tiling
@@ -217,11 +219,11 @@ exec <shell command>
 lock                      # lock the screen now, like Ctrl+Cmd+Q
 launcher [apps|commands|all]
 reload | restart | exit
-get_workspaces | get_tree | get_version
 ```
 
 Separate commands with `;` or `,` to run them in a chain, for example
-`staggerd-msg 'move container to workspace 3; workspace 3'`.
+`bindsym $mod+Shift+3 move container to workspace 3; workspace 3`. This also applies to
+`exec`: quote a shell command that contains `;` or `,`.
 
 ## Security and permissions
 
@@ -242,35 +244,35 @@ code, which is why the rest of this section is about keeping the grant from anyt
 
 **How the grant is kept to staggerd**
 
-- **Commands run without it.** Programs started by `exec`, by the launcher or through
-  `staggerd-msg` are started with staggerd's "responsibility" disclaimed, so macOS judges
-  them by their own identity. They do not get to send keystrokes or read windows just
-  because staggerd may. There is no flag to turn this off, in the config or anywhere else.
-  A consequence: `osascript` lines that drive another app no longer work from the config.
-  For the common cases there are permission-free replacements: `exec open -a Terminal ~`
-  for a terminal window and the built-in `lock` command for locking the screen.
+- **No way in from outside.** staggerd has no IPC socket and reads no config file. Commands
+  come only from the key bindings compiled into the binary, the launcher and the menu bar,
+  so a program running as you cannot ask staggerd to move or close windows, list window
+  titles or run a command. Its only file besides the log is a lock file that keeps a second
+  instance from starting (`$(getconf DARWIN_USER_TEMP_DIR)io.github.staggerd/`, mode 0700).
+- **Commands run without it.** Programs started by `exec` or by the launcher are started
+  with staggerd's "responsibility" disclaimed, so macOS judges them by their own identity.
+  They do not get to send keystrokes or read windows just because staggerd may. There is no
+  flag to turn this off. A consequence: `osascript` lines that drive another app do not work
+  from the config. For the common cases there are permission-free replacements:
+  `exec open -a Terminal ~` for a terminal window and the built-in `lock` command.
 - **Hardened runtime.** macOS refuses to load foreign libraries into staggerd
   (`DYLD_INSERT_LIBRARIES`) or let other processes attach to it.
-- **Private IPC socket.** The socket lives in your per-user temporary directory
-  (`$(getconf DARWIN_USER_TEMP_DIR)io.github.staggerd/`, mode 0700), not in `/tmp`. The
-  socket is created 0600, and both ends check that the other end runs as you. Commands are
-  limited to 64 KB, and a stalled or vanished client cannot block or kill the server.
 - **Keys.** The event tap gets key-down events only, compares them with your bindings and
   stores or logs nothing. Mouse movement is tapped only while `focus_follows_mouse` is on.
 - **Untrusted text.** Window titles and app names come from other programs. They are stripped
-  of control characters before they reach the log or `staggerd-msg` output (no terminal
-  escape sequences), window titles are not logged at all, and the log file is created 0600.
+  of control characters before they reach the log (no terminal escape sequences), window
+  titles are not logged at all, and the log file is created 0600.
   `for_window` patterns are matched against at most 512 characters and with a time limit.
 - **Shell.** Program names picked in the launcher are quoted before they reach `/bin/sh`.
 
 **What it does not protect against**
 
-- Your config file is trusted: whoever can edit it can bind keys and run commands as you
-  (though never with staggerd's Accessibility grant). staggerd refuses a config that someone
-  else owns or may write to, but a program already running as you can edit it, as it can
-  your shell profile.
-- `exec` over the socket is by design (it is what `staggerd-msg exec …` does). It is limited
-  to processes running as you and never carries staggerd's permissions.
+- Programs that already run as you can still change what is on disk: they can edit the
+  source before you rebuild, or replace the app in `~/Applications`. A replaced binary
+  loses the Accessibility grant (macOS ties it to the exact binary), so you would be asked
+  to grant it again; treat an unexpected request as a warning.
+- Programs you start from the launcher or a binding run as you, with your files, as if
+  started from a shell. They only lack staggerd's Accessibility grant.
 - staggerd uses a few private system calls: `_AXUIElementGetWindow` and two SkyLight focus
   calls, as other macOS window managers do; the call that starts commands without
   permissions; and the loginwindow call behind `lock`. Apple may change them in a macOS
@@ -288,12 +290,11 @@ STAGGERD_FUZZ_SEED=12345 swift test          # another deterministic seed
 ```
 
 The tests need only the Command Line Tools (they use Swift Testing, not XCTest). They run
-headless: no window is moved, your config and key mapping are not touched, and the IPC tests
-use a scratch socket, so they are safe to run while staggerd is running.
+headless: no window is moved, your key mapping is not touched, and the lock tests use a
+scratch directory, so they are safe to run while staggerd is running.
 
 The fuzz tests cover the command tokenizer, the config parser, key and color parsing, window
-criteria, the text sanitizers, shell quoting, the launcher's matching, raw bytes sent to the
-IPC socket, and random command sequences against a window manager with invented windows,
+criteria, the text sanitizers, shell quoting, the launcher's matching, and random command sequences against a window manager with invented windows,
 checking after every step that the window tree is still consistent. Apple's toolchain has no
 libFuzzer, so these are seeded random and mutation-based tests rather than coverage-guided.
 
@@ -326,26 +327,28 @@ macOS offers no public API for managing windows or Spaces, so staggerd does the 
 - **Hotkeys don't work.** Make sure Accessibility is granted, and that "Secure Keyboard Entry" in
   Terminal or iTerm is off, because it blocks event taps. Another app (Raycast, Alfred, BetterTouchTool)
   may also be using the same shortcut.
-- **A window should float.** Add a rule, then reload. For example: `for_window [app="Zoom"] floating enable`.
-  Run `staggerd-msg get_tree` to see the application names and titles that staggerd sees.
-- **A window is lost off-screen.** Run `staggerd-msg exit`. All parked windows are moved back to
-  the main screen. Restart staggerd afterwards.
+- **A window should float.** Add a rule to the config and reinstall. For example:
+  `for_window [app="Zoom"] floating enable`. The log names each application as staggerd
+  starts managing its windows ("managing Zoom #123").
+- **A window is lost off-screen.** Quit staggerd (menu bar item → Quit). All parked windows are
+  moved back to the main screen. Start staggerd again afterwards.
 - **Some apps don't fill their tile.** Some apps (System Settings, some Electron apps) enforce
   minimum or fixed sizes. Make them float with a `for_window` rule.
 - **Mission Control / native fullscreen.** Windows in native macOS fullscreen (the green button)
-  live in their own Space and are not managed while they are fullscreen. Use `$mod+f` instead.
+  live in their own Space and are not managed while they are fullscreen. Use `$mod+Shift+d` instead.
 
 ## Project layout
 
 ```
 Package.swift            Swift package manifest
 Sources/staggerd/
-  main.swift             entry point, CLI (msg / --check-config / ...), app delegate
+  main.swift             entry point, CLI (--check-config / ...), app delegate
   WindowManager.swift    state, window discovery, focus, workspaces, mouse handling
   Layout.swift           tiling layout, hiding/showing workspaces
   Commands.swift         i3 command interpreter, move/split/resize algorithms
   Tree.swift             tree model: Workspace / Container / WindowNode / ManagedWindow
-  Config.swift           config parser and default config
+  Config.swift           config parser
+  BuiltinConfig.swift    the config itself, compiled in
   Parsing.swift          tokenizer, key map, window criteria
   Keyboard.swift         CGEventTap hotkeys
   KeyRemap.swift         HID-level key remapping (remap directive)
@@ -354,7 +357,7 @@ Sources/staggerd/
   Overlays.swift         focus border and tab bars
   Launcher.swift         dmenu-style application runner
   StatusBar.swift        menu bar item
-  IPC.swift              Unix socket server and staggerd-msg client
+  InstanceLock.swift     single-instance lock file
   Spawn.swift            starts exec commands without staggerd's permissions
   Lock.swift             the lock command
   Util.swift             logging, text sanitizers, coordinate helpers

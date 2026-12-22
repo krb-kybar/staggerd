@@ -5,15 +5,14 @@ staggerd \(staggerdVersion) – an i3-style tiling window manager for macOS
 
 Usage:
   staggerd                       start the window manager (normally via staggerd.app)
-  staggerd msg <command>         send a command to the running instance
-  staggerd-msg <command>         same as above (symlink installed by install.sh)
-  staggerd --check-config        parse the config file and report errors
-  staggerd --print-default-config
+  staggerd --check-config        parse the built-in config and report errors
+  staggerd --print-config        print the built-in config
   staggerd --version
 
-Commands (as in i3): focus, move, workspace, split, layout, fullscreen, floating,
-kill, resize, mode, balance, exec, lock, reload, restart, exit, get_workspaces, get_tree.
-Config file: ~/.config/staggerd/config  (override with $STAGGERD_CONFIG)
+Commands for key bindings (as in i3): focus, move, workspace, split, layout, fullscreen,
+floating, kill, resize, mode, balance, exec, lock, launcher, reload, restart, exit.
+The config is compiled in (Sources/staggerd/BuiltinConfig.swift); staggerd reads no config
+file and accepts no commands from other programs.
 """
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -39,58 +38,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         WindowManager.shared.restoreAllWindows()
-        WindowManager.shared.ipc.stop()
         KeyRemap.clear()
     }
 }
 
-// Writing to a closed terminal or socket must not kill the window manager.
+// Writing to a closed terminal must not kill the window manager.
 signal(SIGPIPE, SIG_IGN)
 
 let arguments = CommandLine.arguments
-let invokedName = (arguments.first.map { ($0 as NSString).lastPathComponent }) ?? "staggerd"
-
-if invokedName == "staggerd-msg" {
-    exit(IPCClient.send(arguments.dropFirst().joined(separator: " ")))
-}
 
 if arguments.count > 1 {
     switch arguments[1] {
-    case "msg":
-        exit(IPCClient.send(arguments.dropFirst(2).joined(separator: " ")))
     case "--version", "-v":
         print("staggerd \(staggerdVersion)")
         exit(0)
     case "--help", "-h":
         print(usage)
         exit(0)
-    case "--print-default-config":
-        print(Config.defaultConfig)
+    case "--print-config":
+        print(Config.builtIn)
         exit(0)
     case "--check-config":
-        let c = Config.load()
+        let c = Config()
+        c.parse(Config.builtIn)
         if c.errors.isEmpty {
-            print("\(Config.path.path): OK")
+            print("built-in config: OK")
             exit(0)
         }
         for e in c.errors { print(e) }
         exit(1)
+    case "msg":
+        FileHandle.standardError.write(Data("staggerd no longer accepts commands from other programs (the socket was removed)\n".utf8))
+        exit(2)
     default:
         break
     }
 }
 
-if IPCClient.legacyServerIsRunning() {
-    FileHandle.standardError.write(Data("an older staggerd is still running; quit it first (pkill -x staggerd)\n".utf8))
-    exit(1)
-}
-
 // One instance per user: a lock file decides, so two instances started at the same moment
-// cannot both win, and a stale socket is no obstacle.
-if !WindowManager.shared.ipc.acquireLock() {
-    let why = IPCClient.isServerRunning()
-        ? "staggerd is already running"
-        : "staggerd could not take its lock in \(IPCPaths.directory) (already running, or the directory is not private to you)"
+// cannot both win.
+if !InstanceLock.acquire() {
+    let why = "staggerd is already running, or its lock directory \(InstanceLock.directory) is not private to you"
     FileHandle.standardError.write(Data("\(why)\n".utf8))
     exit(1)
 }

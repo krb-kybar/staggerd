@@ -43,8 +43,8 @@ func logMsg(_ items: Any...) {
     }
 }
 
-/// Text that comes from other programs (window titles, app names, file names, IPC input) is
-/// untrusted: it ends up in the log, in terminals via staggerd-msg and in shell command lines.
+/// Text that comes from other programs (window titles, app names, file names) is untrusted:
+/// it ends up in the log, on screen and in shell command lines.
 enum Sanitize {
     /// One printable line: control characters (including ESC, so no terminal escape
     /// sequences), line separators and bidirectional overrides are dropped; the result is

@@ -62,8 +62,7 @@ final class StatusBar: NSObject {
             menu.addItem(mi)
         }
         if !names.isEmpty { menu.addItem(.separator()) }
-        addItem(menu, "Reload Config", #selector(reloadConfig))
-        addItem(menu, "Edit Config…", #selector(editConfig))
+        addItem(menu, "Re-apply Config", #selector(reloadConfig))
         addItem(menu, "Show Config Errors", #selector(showErrors))
         menu.addItem(.separator())
         addItem(menu, "Quit staggerd", #selector(quit))
@@ -85,19 +84,11 @@ final class StatusBar: NSObject {
         WindowManager.shared.run("reload")
     }
 
-    @objc private func editConfig() {
-        // No shell: the path is passed as one argument, whatever characters it contains.
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = ["-t", "--", Config.path.path]
-        do { try p.run() } catch { logMsg("could not open the config:", error) }
-    }
-
     @objc private func showErrors() {
         let errors = WindowManager.shared.config.errors
         let alert = NSAlert()
         alert.messageText = errors.isEmpty ? "No config errors" : "Config errors"
-        alert.informativeText = errors.isEmpty ? Config.path.path : errors.joined(separator: "\n")
+        alert.informativeText = errors.isEmpty ? "The built-in config parsed cleanly." : errors.joined(separator: "\n")
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }

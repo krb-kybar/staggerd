@@ -21,18 +21,34 @@ import Testing
         #expect(c.modes["default"] != nil)
     }
 
-    @Test func defaultConfigIsValidAndAsksForNothingExtra() {
-        let c = parsed(Config.defaultConfig)
+    @Test func builtInConfigIsValidAndNeedsNothingExtra() {
+        let c = parsed(Config.builtIn)
+        // No errors also means no osascript line that scripts another app (needs Automation).
         #expect(c.errors.isEmpty, "\(c.errors)")
         checkSane(c)
         #expect((c.modes["default"]?.count ?? 0) > 40)
-        #expect(c.modes["resize"] != nil)
-        // The defaults must not script other apps: that would need Automation.
         let commands = c.modes.values.flatMap { $0 }.map { $0.command }
-        #expect(!commands.contains { $0.contains("osascript") })
         #expect(commands.contains("lock"))
-        #expect(c.startupExecs.isEmpty && c.alwaysExecs.isEmpty)
-        #expect(c.keyRemaps.isEmpty)
+        #expect(commands.contains { $0.hasPrefix("launcher") })
+        // Nothing may depend on the socket that no longer exists.
+        #expect(!(commands + c.startupExecs + c.alwaysExecs).contains { $0.contains("staggerd-msg") })
+        // Every binding is a command the interpreter knows.
+        let h = HeadlessWM()
+        h.addWindow()
+        for cmd in commands where !cmd.hasPrefix("exec") {
+            #expect(!h.wm.run(cmd).hasPrefix("unknown"), "\(cmd)")
+        }
+    }
+
+    /// The config is compiled in: no file and no environment variable may change it.
+    @Test func loadIgnoresFilesAndTheEnvironment() {
+        setenv("STAGGERD_CONFIG", "/nonexistent/config", 1)
+        defer { unsetenv("STAGGERD_CONFIG") }
+        let loaded = Config.load()
+        let builtIn = parsed(Config.builtIn)
+        #expect(loaded.errors == builtIn.errors)
+        #expect(loaded.modes["default"]?.map { $0.command } == builtIn.modes["default"]?.map { $0.command })
+        #expect(loaded.keyRemaps == builtIn.keyRemaps)
     }
 
     @Test func notANumberNeverReachesTheLayout() {
@@ -77,7 +93,7 @@ import Testing
         #expect(Spawner.command(fromExecArguments: "--no-startup-id") == "")
     }
 
-    /// Configs written by earlier versions open the terminal this way; it must not fail silently.
+    /// Such lines are blocked by macOS; that must not fail silently.
     @Test func osascriptThatScriptsAnotherAppIsReported() {
         let c = parsed("""
         set $term osascript -e 'tell application "Terminal" to do script ""'
@@ -91,50 +107,13 @@ import Testing
         #expect(c.modes["default"]?.count == 2) // still bound; only reported
     }
 
-    @Test func refusesConfigFilesOthersCanChange() throws {
-        let dir = makeScratchDirectory()
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        let file = dir + "/config"
-        try "gaps inner 3\n".write(toFile: file, atomically: true, encoding: .utf8)
-
-        chmod(file, 0o600)
-        #expect((try? Config.read(URL(fileURLWithPath: file)).get()) == "gaps inner 3\n")
-        chmod(file, 0o644)
-        #expect((try? Config.read(URL(fileURLWithPath: file)).get()) != nil)
-        for mode: mode_t in [0o664, 0o646, 0o666, 0o622] {
-            chmod(file, mode)
-            #expect((try? Config.read(URL(fileURLWithPath: file)).get()) == nil, "mode \(String(mode, radix: 8)) was accepted")
-        }
-        chmod(file, 0o644)
-
-        // A symlink is fine when what it points at is fine, and refused when it is not.
-        let link = dir + "/link"
-        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: file)
-        #expect((try? Config.read(URL(fileURLWithPath: link)).get()) != nil)
-        chmod(file, 0o666)
-        #expect((try? Config.read(URL(fileURLWithPath: link)).get()) == nil)
-
-        #expect((try? Config.read(URL(fileURLWithPath: dir)).get()) == nil) // a directory
-        #expect((try? Config.read(URL(fileURLWithPath: dir + "/missing")).get()) == nil)
-        // Root's read-only file is accepted (configs managed by Nix live in such files).
-        #expect((try? Config.read(URL(fileURLWithPath: "/etc/hosts")).get()) != nil)
-
-        let fifo = dir + "/fifo"
-        #expect(mkfifo(fifo, 0o600) == 0)
-        #expect((try? Config.read(URL(fileURLWithPath: fifo)).get()) == nil) // and must not hang
-
-        let big = dir + "/big"
-        FileManager.default.createFile(atPath: big, contents: Data(count: Config.maxFileBytes + 1))
-        #expect((try? Config.read(URL(fileURLWithPath: big)).get()) == nil)
-    }
-
     @Test func fuzzConfigParser() {
         var rng = Fuzz.rng(7)
         let directives = ["set", "bindsym", "mode", "}", "bar", "gaps", "default_border", "new_window", "border_radius",
                           "tab_height", "client.focused", "client.unfocused", "focus_follows_mouse", "mouse_warping",
                           "workspace_auto_back_and_forth", "workspace_layout", "for_window", "assign", "exec",
                           "exec_always", "remap", "font"]
-        let defaultLines = Config.defaultConfig.components(separatedBy: "\n")
+        let defaultLines = Config.builtIn.components(separatedBy: "\n")
         for round in 0..<(3_000 * Fuzz.scale) {
             var lines: [String] = []
             for _ in 0..<Int.random(in: 1...25, using: &rng) {

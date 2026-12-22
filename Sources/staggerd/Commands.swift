@@ -1,13 +1,15 @@
 import AppKit
 
 extension WindowManager {
-    /// Runs an i3 command (or a chain separated by ';' / ','). Returns "ok" or the error/output text.
+    /// Runs an i3 command (or a chain separated by ';' / ','). Returns "ok" or the error text.
+    /// Commands come from key bindings and the menu bar only; nothing outside the process
+    /// can send one.
     @discardableResult
     func run(_ input: String) -> String {
         guard started else { return "staggerd is not ready (Accessibility permission missing?)" }
         var results: [String] = []
         for segment in CommandParser.splitChain(input) {
-            // Answers quote the input and other apps' names: no escape sequences on the way out.
+            // Errors quote the command and end up in the log: no escape sequences on the way out.
             let r = Sanitize.text(execute(segment))
             if !r.isEmpty { results.append(r) }
         }
@@ -58,9 +60,6 @@ extension WindowManager {
         case "restart": restart(); return ""
         case "exit": quit(); return ""
         case "nop": return ""
-        case "get_workspaces": return workspacesDescription()
-        case "get_tree": return treeDescription()
-        case "get_version": return "staggerd \(staggerdVersion)"
         default: return "unknown command '\(first)'"
         }
     }
@@ -703,35 +702,5 @@ extension WindowManager {
     private func cmdBalance() {
         focusedWorkspace.balance()
         applyLayoutNow()
-    }
-
-    // MARK: - introspection (staggerd-msg get_workspaces / get_tree)
-
-    func workspacesDescription() -> String {
-        workspaces.map { ws in
-            let vis = isVisible(ws) ? "visible" : "hidden"
-            let foc = ws === focusedWorkspace ? " focused" : ""
-            return "\(ws.name)\t\(vis)\(foc)\t\(ws.allWindows.count) window(s)"
-        }.joined(separator: "\n")
-    }
-
-    func treeDescription() -> String {
-        var out: [String] = []
-        func pct(_ f: CGFloat) -> String { String(format: "%.0f%%", Double(f * 100)) }
-        func walk(_ n: Node, _ depth: Int) {
-            let pad = String(repeating: "  ", count: depth)
-            if let ws = n as? Workspace {
-                out.append("\(pad)workspace \"\(ws.name)\" [\(ws.layout.rawValue)]\(isVisible(ws) ? " (visible)" : "")")
-                for c in ws.children { walk(c, depth + 1) }
-                for f in ws.floating { out.append("\(pad)  floating: \(f.debugName) \"\(Sanitize.line(f.title))\"") }
-            } else if let c = n as? Container {
-                out.append("\(pad)\(c.layout.rawValue) \(pct(c.fraction))")
-                for k in c.children { walk(k, depth + 1) }
-            } else if let w = n as? WindowNode {
-                out.append("\(pad)\(w.window.debugName) \"\(Sanitize.line(w.window.title))\" \(pct(w.fraction))")
-            }
-        }
-        for ws in workspaces { walk(ws, 0) }
-        return out.joined(separator: "\n")
     }
 }

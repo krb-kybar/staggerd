@@ -23,79 +23,17 @@ final class Config {
     var keyRemaps: [KeyRemap] = []
     var errors: [String] = []
 
-    static var directory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/staggerd")
-    }
-
-    static var path: URL {
-        if let custom = ProcessInfo.processInfo.environment["STAGGERD_CONFIG"], !custom.isEmpty {
-            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
-        }
-        return directory.appendingPathComponent("config")
-    }
-
-    /// Loads ~/.config/staggerd/config, writing the default config there on first run.
+    /// The config is compiled in (BuiltinConfig.swift). No file is read and nothing in the
+    /// environment selects one, so there is no file another program can edit to give a
+    /// running staggerd new bindings or `exec` lines. Changing the config takes a rebuild.
     static func load() -> Config {
-        let fm = FileManager.default
-        let url = path
-        if !fm.fileExists(atPath: url.path) {
-            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            do {
-                try defaultConfig.write(to: url, atomically: true, encoding: .utf8)
-                // Not left to the umask: read() below refuses a group- or world-writable file.
-                chmod(url.path, 0o644)
-                logMsg("wrote default config to", url.path)
-            } catch {
-                logMsg("could not write default config:", error)
-            }
-        }
         let c = Config()
-        switch read(url) {
-        case .success(let text):
-            c.parse(text)
-        case .failure(let problem):
-            // The config can run shell commands, so a file that someone else can change is
-            // not loaded at all. The built-in defaults keep the keyboard usable meanwhile.
-            c.parse(defaultConfig)
-            c.errors.insert("\(url.path): \(problem.reason) Using the built-in defaults instead.", at: 0)
-        }
+        c.parse(builtIn)
         for e in c.errors { logMsg("config:", e) }
         return c
     }
 
-    struct Refused: Error {
-        let reason: String
-    }
-
-    static let maxFileBytes = 1 << 20
     static let maxVariableLength = 4096
-
-    /// Reads the config, refusing a file that another user owns or may write to (symlinks
-    /// are followed; what counts is the file that would actually be read).
-    static func read(_ url: URL) -> Result<String, Refused> {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return .failure(Refused(reason: "cannot be opened.")) }
-        defer { close(fd) }
-        var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
-            return .failure(Refused(reason: "is not a regular file."))
-        }
-        // Root may own it (a read-only file managed by Nix, for example): root needs no
-        // config file to do harm.
-        guard st.st_uid == getuid() || st.st_uid == 0 else {
-            return .failure(Refused(reason: "belongs to another user."))
-        }
-        guard st.st_mode & 0o022 == 0 else {
-            return .failure(Refused(reason: "is writable by other users (fix with: chmod go-w)."))
-        }
-        guard st.st_size <= off_t(maxFileBytes) else {
-            return .failure(Refused(reason: "is larger than 1 MB."))
-        }
-        guard let bytes = IPCPaths.readAll(fd, limit: maxFileBytes) else {
-            return .failure(Refused(reason: "cannot be read."))
-        }
-        return .success(String(decoding: bytes, as: UTF8.self))
-    }
 
     func floatingRule(for w: ManagedWindow) -> Bool? {
         floatingRules.first { $0.0.matches(w) }?.1
@@ -110,9 +48,9 @@ final class Config {
         return ["yes", "true", "on", "enable", "1"].contains(s)
     }
 
-    /// Configs written by earlier versions open the terminal with osascript, and that fails
-    /// without a word now that commands run without staggerd's permissions. Say so where
-    /// the user will see it (Show Config Errors, --check-config) instead of staying silent.
+    /// An osascript line that drives another app fails without a word, because commands run
+    /// without staggerd's permissions. Say so where it will be seen (Show Config Errors,
+    /// --check-config) instead of staying silent.
     private func noteAppScripting(_ command: String, _ lineNo: Int) {
         guard command.contains("osascript"),
               command.range(of: #"tell\s+app"#, options: .regularExpression) != nil else { return }
@@ -313,172 +251,4 @@ final class Config {
             }
         }
     }
-
-    static let defaultConfig = """
-# staggerd configuration (a subset of the i3 config format)
-# Location: ~/.config/staggerd/config
-# Reload after editing with $mod+Shift+c  (or: staggerd-msg reload)
-#
-# Modifiers: alt / option / Mod1,  cmd / command / super / Mod4,  ctrl / control,  shift
-
-set $mod alt
-
-# Terminal opened by $mod+Return.
-#   iTerm2:    set $term open -na iTerm
-#   Alacritty: set $term open -na Alacritty
-#   Kitty:     set $term open -na kitty
-# The default opens a new Terminal window without scripting Terminal, so no Automation
-# permission is involved.
-set $term open -a Terminal ~
-
-# ------------------------------------------------------------------ appearance
-gaps inner 8
-gaps outer 8
-
-# Border drawn around the focused window: "default_border pixel N" or "default_border none"
-default_border pixel 3
-border_radius 10
-tab_height 24
-
-#                 border  background text    indicator child_border
-client.focused    #4c7899 #285577    #ffffff #2e9ef4   #5294e2
-client.unfocused  #333333 #222222    #888888 #292d2e   #222222
-
-# ------------------------------------------------------------------ behaviour
-focus_follows_mouse no
-# "output" moves the mouse pointer to the window that gets focus via the keyboard
-mouse_warping none
-workspace_auto_back_and_forth no
-# default | stacking | tabbed
-workspace_layout default
-
-# ------------------------------------------------------------------ window rules
-# Criteria: app="regex" (application name), title="regex", app_id="regex" (bundle identifier)
-for_window [app="System Settings"] floating enable
-for_window [app="System Information"] floating enable
-for_window [app="Calculator"] floating enable
-for_window [app="Archive Utility"] floating enable
-for_window [app="Installer"] floating enable
-for_window [title="Picture[- ]in[- ]Picture"] floating enable
-
-# Always open an application on a given workspace
-# assign [app="Slack"] 9
-# assign [app="Spotify"] 10
-
-# Remap keys system-wide while staggerd runs (cleared when it exits), e.g.
-# remap capslock escape
-# remap capslock f10
-
-# Commands run once at startup (exec) or on every reload (exec_always)
-# exec open -a "Safari"
-#
-# Commands are started WITHOUT staggerd's Accessibility permission, so they cannot send
-# keystrokes or control other apps on staggerd's behalf (osascript "System Events" tricks
-# will not work here). To lock the screen, use the built-in command below.
-
-# ------------------------------------------------------------------ key bindings
-bindsym $mod+Return exec $term
-
-# dmenu-style runner: type to filter, Tab/arrows to select, Return to launch,
-# Shift+Return to run the typed text as a shell command, Escape to cancel.
-# "launcher apps" lists applications, "launcher commands" lists programs on $PATH
-# (like dmenu_run), "launcher all" lists both.
-bindsym $mod+d launcher apps
-bindsym $mod+Shift+q kill
-
-# change focus
-bindsym $mod+h focus left
-bindsym $mod+j focus down
-bindsym $mod+k focus up
-bindsym $mod+l focus right
-bindsym $mod+Left focus left
-bindsym $mod+Down focus down
-bindsym $mod+Up focus up
-bindsym $mod+Right focus right
-
-# move the focused window
-bindsym $mod+Shift+h move left
-bindsym $mod+Shift+j move down
-bindsym $mod+Shift+k move up
-bindsym $mod+Shift+l move right
-bindsym $mod+Shift+Left move left
-bindsym $mod+Shift+Down move down
-bindsym $mod+Shift+Up move up
-bindsym $mod+Shift+Right move right
-
-# where the next window opens
-bindsym $mod+b split h
-bindsym $mod+v split v
-
-bindsym $mod+f fullscreen toggle
-
-# container layout
-bindsym $mod+s layout stacking
-bindsym $mod+w layout tabbed
-bindsym $mod+e layout toggle split
-
-# floating
-bindsym $mod+Shift+space floating toggle
-bindsym $mod+space focus mode_toggle
-
-# containers
-bindsym $mod+a focus parent
-bindsym $mod+Shift+a focus child
-bindsym $mod+Shift+b balance
-
-# workspaces
-bindsym $mod+1 workspace number 1
-bindsym $mod+2 workspace number 2
-bindsym $mod+3 workspace number 3
-bindsym $mod+4 workspace number 4
-bindsym $mod+5 workspace number 5
-bindsym $mod+6 workspace number 6
-bindsym $mod+7 workspace number 7
-bindsym $mod+8 workspace number 8
-bindsym $mod+9 workspace number 9
-bindsym $mod+0 workspace number 10
-
-bindsym $mod+Shift+1 move container to workspace number 1
-bindsym $mod+Shift+2 move container to workspace number 2
-bindsym $mod+Shift+3 move container to workspace number 3
-bindsym $mod+Shift+4 move container to workspace number 4
-bindsym $mod+Shift+5 move container to workspace number 5
-bindsym $mod+Shift+6 move container to workspace number 6
-bindsym $mod+Shift+7 move container to workspace number 7
-bindsym $mod+Shift+8 move container to workspace number 8
-bindsym $mod+Shift+9 move container to workspace number 9
-bindsym $mod+Shift+0 move container to workspace number 10
-
-bindsym $mod+Tab workspace back_and_forth
-bindsym $mod+Ctrl+Right workspace next
-bindsym $mod+Ctrl+Left workspace prev
-
-# multiple monitors
-bindsym $mod+period focus output next
-bindsym $mod+Shift+period move workspace to output next
-
-# staggerd itself
-bindsym $mod+Shift+c reload
-bindsym $mod+Shift+r restart
-bindsym $mod+Shift+e exit
-# lock the screen now (like Ctrl+Cmd+Q); needs no extra permission
-bindsym $mod+Shift+x lock
-
-# resize mode
-bindsym $mod+r mode "resize"
-mode "resize" {
-    bindsym h resize shrink width 10 px or 5 ppt
-    bindsym j resize grow height 10 px or 5 ppt
-    bindsym k resize shrink height 10 px or 5 ppt
-    bindsym l resize grow width 10 px or 5 ppt
-    bindsym Left resize shrink width 10 px or 5 ppt
-    bindsym Down resize grow height 10 px or 5 ppt
-    bindsym Up resize shrink height 10 px or 5 ppt
-    bindsym Right resize grow width 10 px or 5 ppt
-
-    bindsym Return mode "default"
-    bindsym Escape mode "default"
-    bindsym $mod+r mode "default"
-}
-"""
 }

@@ -13,6 +13,9 @@
 # It never asks for Automation, Input Monitoring, Screen Recording, Full Disk Access or
 # anything else, and the commands it starts do not get to use its Accessibility grant.
 #
+# The config is compiled in: edit Sources/staggerd/BuiltinConfig.swift and run this again.
+# staggerd reads no config file and opens no socket.
+#
 # Environment overrides: APP_DIR (default ~/Applications), BIN_DIR (default ~/.local/bin)
 set -euo pipefail
 
@@ -29,7 +32,7 @@ BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 APP="$APP_DIR/staggerd.app"
 LABEL="io.github.staggerd"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-CONFIG="${STAGGERD_CONFIG:-$HOME/.config/staggerd/config}"
+LOG="$HOME/Library/Logs/staggerd.log"
 LAUNCH_AT_LOGIN=0
 RUN_TESTS=0
 
@@ -37,7 +40,7 @@ for arg in "$@"; do
   case "$arg" in
     --launch-at-login) LAUNCH_AT_LOGIN=1 ;;
     --test) RUN_TESTS=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -68,12 +71,11 @@ echo "==> Building (release)"
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/staggerd"
 
-# Config lines that script another app with osascript. Commands run without staggerd's
-# permissions and staggerd requests no Automation, so macOS is likely to block these.
-scripting_lines() {
-  [[ -r "$CONFIG" ]] || return 0
-  grep -nE '^[[:space:]]*[^#[:space:]].*osascript.*tell[[:space:]]+app' "$CONFIG" || true
-}
+# The config is part of the binary, so a mistake in it is caught here, not at the next login.
+if ! "$BIN" --check-config; then
+  echo "The built-in config (Sources/staggerd/BuiltinConfig.swift) has errors; not installing." >&2
+  exit 1
+fi
 
 echo "==> Permissions this build will ask for"
 echo "    Accessibility, and nothing else."
@@ -142,10 +144,28 @@ if [[ "$OLD_CDHASH" != "$NEW_CDHASH" ]]; then
   tccutil reset AppleEvents "$LABEL" >/dev/null 2>&1 || true
 fi
 
-echo "==> Linking staggerd-msg into $BIN_DIR"
+echo "==> Linking staggerd into $BIN_DIR"
 mkdir -p "$BIN_DIR"
-ln -sfh "$APP/Contents/MacOS/staggerd" "$BIN_DIR/staggerd-msg"
 ln -sfh "$APP/Contents/MacOS/staggerd" "$BIN_DIR/staggerd"
+# Left over from versions that had an IPC socket: the client link and the socket itself.
+if [[ -L "$BIN_DIR/staggerd-msg" ]]; then rm -f "$BIN_DIR/staggerd-msg"; fi
+RUN_DIR="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"
+if [[ -n "$RUN_DIR" ]]; then rm -f "${RUN_DIR}$LABEL/staggerd.sock"; fi
+
+# staggerd writes "started" to its log once it has Accessibility access. Only lines written
+# from here on count.
+log_lines() {
+  if [[ -r "$LOG" ]]; then wc -l < "$LOG" | tr -d ' '; else echo 0; fi
+}
+LOG_BEFORE="$(log_lines)"
+has_started() {
+  [[ -r "$LOG" ]] || return 1
+  local from=$((LOG_BEFORE + 1))
+  # staggerd starts its log over when it grows large.
+  if (( $(log_lines) < LOG_BEFORE )); then from=1; fi
+  # Not "grep -q": it stops reading early, and pipefail would report tail's SIGPIPE.
+  [[ -n "$(tail -n "+$from" "$LOG" | grep ' started: ' || true)" ]]
+}
 
 if [[ $LAUNCH_AT_LOGIN -eq 1 ]]; then
   echo "==> Installing LaunchAgent $PLIST"
@@ -177,11 +197,10 @@ fi
 # The grant itself cannot be scripted: macOS only accepts it from a person clicking in
 # System Settings. What can be scripted is the asking: staggerd raises the system prompt
 # when it starts, and this opens the right pane and waits for the switch.
-# staggerd opens its IPC socket only once it has access, so a reply means it's granted.
-if ! "$BIN_DIR/staggerd-msg" get_version >/dev/null 2>&1; then
+if ! has_started; then
   sleep 2
 fi
-if ! "$BIN_DIR/staggerd-msg" get_version >/dev/null 2>&1; then
+if ! has_started; then
   open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" || true
   cat <<GRANT
 
@@ -193,7 +212,7 @@ if ! "$BIN_DIR/staggerd-msg" get_version >/dev/null 2>&1; then
 GRANT
   granted=0
   for _ in $(seq 1 180); do
-    if "$BIN_DIR/staggerd-msg" get_version >/dev/null 2>&1; then
+    if has_started; then
       granted=1
       echo "==> Access granted, staggerd is running"
       break
@@ -205,28 +224,11 @@ GRANT
   fi
 fi
 
-# ---------------------------------------------------------------- config check
-NEEDS_CHANGE="$(scripting_lines)"
-if [[ -n "$NEEDS_CHANGE" ]]; then
-  cat <<WARN
-
-==> These lines in $CONFIG will probably no longer work
-$NEEDS_CHANGE
-
-    They script another app with osascript. Commands run without staggerd's permissions,
-    and staggerd does not request Automation, so macOS is likely to block them. Replacements that
-    need no permission:
-      * a new Terminal window:   exec open -a Terminal ~
-      * locking the screen:      lock          (built into staggerd)
-      * opening an app or file:  exec open -a "App Name"
-WARN
-fi
-
 cat <<DONE
 
 staggerd is installed.
 
-  * Config:   ~/.config/staggerd/config   (reload with Alt+Shift+C)
+  * Config:   Sources/staggerd/BuiltinConfig.swift, compiled in (rerun ./install.sh after editing)
   * Log:      ~/Library/Logs/staggerd.log
-  * Control:  staggerd-msg workspace 2     (make sure $BIN_DIR is on your PATH)
+  * Quit:     the menu bar item, or Cmd+Shift+E
 DONE

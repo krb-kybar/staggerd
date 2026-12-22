@@ -3,8 +3,8 @@ import Foundation
 /// Starts shell commands.
 ///
 /// macOS charges what a child process does to its "responsible process", which for anything
-/// staggerd starts would be staggerd. Every program launched from a key binding, from the
-/// launcher or over the IPC socket would then be allowed to use staggerd's Accessibility
+/// staggerd starts would be staggerd. Every program launched from a key binding or from the
+/// launcher would then be allowed to use staggerd's Accessibility
 /// grant: read other apps' windows and send keystrokes. So children are started with that
 /// responsibility disclaimed (the same call Chromium, VS Code and Terminal use): they are
 /// judged by their own identity and their own grants.
