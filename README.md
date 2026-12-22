@@ -196,6 +196,9 @@ You can also give a raw HID usage, such as `0x700000039`.
 
 ## Commands
 
+Holding a key down repeats only `focus` and `move` in a direction and `resize`; every other
+command runs once per key press.
+
 Commands are used in `bindsym` lines. Nothing outside staggerd can send one:
 
 ```
@@ -216,7 +219,7 @@ balance
 kill
 mode "<name>"
 exec <shell command>
-lock                      # lock the screen now, like Ctrl+Cmd+Q
+lock                      # lock the screen now, like Ctrl+Cmd+Q; warns if it did not lock
 launcher [apps|commands|all]
 reload | restart | exit
 ```
@@ -258,7 +261,8 @@ code, which is why the rest of this section is about keeping the grant from anyt
 - **Hardened runtime.** macOS refuses to load foreign libraries into staggerd
   (`DYLD_INSERT_LIBRARIES`) or let other processes attach to it.
 - **Keys.** The event tap gets key-down events only, compares them with your bindings and
-  stores or logs nothing. Mouse movement is tapped only while `focus_follows_mouse` is on.
+  logs nothing. Keys typed between pressing the launcher key and the launcher opening are held
+  in memory, for at most 3 seconds, so that they reach the launcher and not the app behind it. Mouse movement is tapped only while `focus_follows_mouse` is on.
 - **Untrusted text.** Window titles and app names come from other programs. They are stripped
   of control characters before they reach the log (no terminal escape sequences), window
   titles are not logged at all, and the log file is created 0600.

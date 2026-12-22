@@ -8,6 +8,8 @@ struct HotkeyTable {
         let keyCode: UInt16
         let command: String
         let opensLauncher: Bool
+        /// Whether holding the key down runs the command again and again.
+        let repeats: Bool
     }
 
     private(set) var entries: [Entry] = []
@@ -20,38 +22,138 @@ struct HotkeyTable {
     init(bindings: [KeyBinding], launcherOpen: Bool) {
         entries = bindings.map {
             Entry(modifiers: $0.modifiers, keyCode: $0.keyCode, command: $0.command,
-                  opensLauncher: CommandParser.tokenize($0.command).first?.lowercased() == "launcher")
+                  opensLauncher: CommandParser.tokenize($0.command).first?.lowercased() == "launcher",
+                  repeats: HotkeyTable.isRepeatable($0.command))
         }
         self.launcherOpen = launcherOpen
     }
 
+    /// Only steps in a direction and resizing may repeat. Anything else, above all `kill`
+    /// and "move container to workspace", would go on to the next window, and the next.
+    static func isRepeatable(_ command: String) -> Bool {
+        let segments = CommandParser.splitChain(command)
+        return !segments.isEmpty && segments.allSatisfy { segment in
+            let words = CommandParser.tokenize(segment).map { $0.lowercased() }
+            switch words.first {
+            case "resize": return true
+            case "focus", "move": return words.count > 1 && Direction(rawValue: words[1]) != nil
+            default: return false
+            }
+        }
+    }
+
     /// The command bound to this key press, or nil when the key is not ours to swallow.
     func command(code: UInt16, flags: CGEventFlags) -> String? {
+        entry(code: code, flags: flags)?.command
+    }
+
+    func entry(code: UInt16, flags: CGEventFlags) -> Entry? {
         let mods = flags.intersection(KeyMap.relevantModifiers)
         for e in entries where e.keyCode == code && e.modifiers == mods {
             if launcherOpen && !e.opensLauncher { continue }
-            return e.command
+            return e
         }
         return nil
+    }
+}
+
+/// Decides what happens to each key press. A value type without locks or clocks, so that it
+/// can be tested without an event tap.
+///
+/// The launcher opens on the main thread, some time after its key was pressed. Keys typed in
+/// between are meant for the launcher, not for the app that still has the keyboard, so they
+/// are held and handed to the launcher once it is open. They are kept in memory only, and
+/// thrown away if the launcher does not open in time.
+struct KeyRouter {
+    enum Action: Equatable {
+        /// Not ours: the key goes on to the focused app.
+        case pass
+        case swallow
+        /// Swallow the key and run the command. `hold` identifies the hold this key started;
+        /// whoever runs the command must end it with `endHold`.
+        case run(String, hold: Int?)
+    }
+
+    /// If the main thread is stuck for longer than this, typing must work again.
+    static let holdLimit: TimeInterval = 3
+    static let maxHeldKeys = 128
+
+    var table = HotkeyTable()
+    private var pendingCommands = 0
+    private var holdID = 0
+    private var holdDeadline: TimeInterval?
+    private var held: [CGEvent] = []
+
+    /// `now` is in seconds, from any clock that only moves forward.
+    mutating func route(_ event: CGEvent, now: TimeInterval) -> Action {
+        let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        let entry = table.entry(code: code, flags: event.flags)
+
+        if let deadline = holdDeadline {
+            if now >= deadline {
+                clearHold()
+            } else if let entry, entry.opensLauncher {
+                if isRepeat { return .swallow }
+                // Pressed again before the launcher opened: it will open and close at once.
+                clearHold()
+                pendingCommands += 1
+                return .run(entry.command, hold: nil)
+            } else {
+                // Past the limit the rest is dropped, so what arrives is never missing
+                // something from the middle.
+                if held.count < KeyRouter.maxHeldKeys, let copy = event.copy() { held.append(copy) }
+                return .swallow
+            }
+        }
+
+        guard let entry else { return .pass }
+        if isRepeat {
+            // Repeats must not queue up behind a busy main thread and then run in a burst.
+            guard entry.repeats, pendingCommands == 0 else { return .swallow }
+        }
+        pendingCommands += 1
+        guard entry.opensLauncher, !table.launcherOpen else { return .run(entry.command, hold: nil) }
+        holdID += 1
+        holdDeadline = now + KeyRouter.holdLimit
+        return .run(entry.command, hold: holdID)
+    }
+
+    /// A command returned by `route` has run.
+    mutating func commandFinished() { pendingCommands = max(0, pendingCommands - 1) }
+
+    /// Ends a hold and returns its keys, oldest first. Empty when it is no longer the current
+    /// hold or its time ran out: keys that old would come as a surprise.
+    mutating func endHold(_ id: Int, now: TimeInterval) -> [CGEvent] {
+        guard id == holdID, let deadline = holdDeadline else { return [] }
+        let keys = now < deadline ? held : []
+        clearHold()
+        return keys
+    }
+
+    private mutating func clearHold() {
+        holdDeadline = nil
+        held.removeAll()
     }
 }
 
 /// Global hotkeys via a CGEventTap. Unlike Carbon hotkeys this works with any modifier
 /// combination (including Option-only shortcuts) and swallows only the keys that are bound.
 ///
-/// The taps see as little as possible: the key tap gets key-down events only, and compares
-/// them with the bindings without storing or logging anything. Mouse movement is tapped only
+/// The taps see as little as possible: the key tap gets key-down events only, compares them
+/// with the bindings and logs nothing. Keys are kept only in the moment between the launcher
+/// key and the launcher opening (see KeyRouter). Mouse movement is tapped only
 /// while `focus_follows_mouse` is on, and only listened to.
 ///
 /// The key tap is an active tap: macOS holds every key press until the callback returns.
-/// So the callback runs on a thread of its own and does nothing but a table lookup. The
+/// So the callback runs on a thread of its own and does little more than a table lookup. The
 /// main thread makes Accessibility calls that wait up to a second on an app that has
 /// stopped answering; if the tap were serviced there, such an app would stall typing in
 /// every app. Matched commands are handed to the main thread and run there.
 final class KeyboardHook {
     private let lock = NSLock()
     // Guarded by `lock`: read on the tap thread, written on the main thread.
-    private var table = HotkeyTable()
+    private var router = KeyRouter()
     private var keyTap: CFMachPort?
     private var mouseTap: CFMachPort?
     private var pendingMouse: CGPoint?
@@ -110,7 +212,7 @@ final class KeyboardHook {
     /// the config, the binding mode or the launcher's visibility changes.
     func setTable(_ new: HotkeyTable) {
         lock.lock()
-        table = new
+        router.table = new
         lock.unlock()
     }
 
@@ -147,10 +249,25 @@ final class KeyboardHook {
         for case let t? in taps { CGEvent.tapEnable(tap: t, enable: true) }
     }
 
-    fileprivate func command(code: UInt16, flags: CGEventFlags) -> String? {
+    fileprivate func route(_ event: CGEvent) -> KeyRouter.Action {
         lock.lock()
         defer { lock.unlock() }
-        return table.command(code: code, flags: flags)
+        return router.route(event, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    // MARK: - main thread
+
+    func commandFinished() {
+        lock.lock()
+        router.commandFinished()
+        lock.unlock()
+    }
+
+    /// The keys typed since the launcher key was pressed; from here on keys flow normally.
+    func endHold(_ id: Int) -> [CGEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return router.endHold(id, now: ProcessInfo.processInfo.systemUptime)
     }
 
     /// Keeps only the newest position: if the main thread is busy, movements must not
@@ -179,9 +296,13 @@ private func eventTapCallback(proxy: CGEventTapProxy, type: CGEventType, event: 
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
         hook.reenable()
     case .keyDown:
-        let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-        if let cmd = hook.command(code: code, flags: event.flags) {
-            DispatchQueue.main.async { WindowManager.shared.runBinding(cmd) }
+        switch hook.route(event) {
+        case .pass:
+            break
+        case .swallow:
+            return nil
+        case .run(let cmd, let hold):
+            DispatchQueue.main.async { WindowManager.shared.runBinding(cmd, hold: hold) }
             return nil
         }
     case .mouseMoved:

@@ -77,6 +77,21 @@ final class Launcher: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         onOpenChange?(false)
     }
 
+    /// Feeds in keys that were pressed while the bar was still opening. They go through the
+    /// event queue like real ones, so Shift+Return, Tab and Escape work as usual.
+    func type(_ keys: [CGEvent]) {
+        guard let panel, panel.isVisible else { return }
+        for key in keys {
+            guard let e = NSEvent(cgEvent: key), e.type == .keyDown,
+                  let forPanel = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: e.modifierFlags,
+                                                  timestamp: e.timestamp, windowNumber: panel.windowNumber, context: nil,
+                                                  characters: e.characters ?? "",
+                                                  charactersIgnoringModifiers: e.charactersIgnoringModifiers ?? "",
+                                                  isARepeat: e.isARepeat, keyCode: e.keyCode) else { continue }
+            NSApp.postEvent(forPanel, atStart: false)
+        }
+    }
+
     private func build(_ frame: NSRect) {
         let p = LauncherPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = .popUpMenu

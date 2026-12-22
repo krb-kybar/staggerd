@@ -31,7 +31,10 @@ extension WindowManager {
             return ""
         case "lock":
             guard Sys.live else { return "" }
-            return ScreenLock.lock() ? "" : "error: this macOS version offers no way to lock the screen without extra permissions"
+            if ScreenLock.lock(onFailure: ScreenLock.showFailure) { return "" }
+            // Later, so that the alert does not hold up the rest of the command.
+            DispatchQueue.main.async { ScreenLock.showFailure() }
+            return "error: this macOS version offers no way to lock the screen without extra permissions"
         case "launcher": return cmdLauncher(args)
         case "focus": return cmdFocus(args)
         case "move": return cmdMove(args, rawArgs)

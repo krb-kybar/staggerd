@@ -562,7 +562,19 @@ final class WindowManager {
     }
 
     /// Runs the command of a key binding the event tap matched. Main thread.
-    func runBinding(_ cmd: String) {
+    /// `hold` is set when the tap is holding keys back for the launcher this command opens.
+    func runBinding(_ cmd: String, hold: Int? = nil) {
+        defer {
+            keyboard.commandFinished()
+            if let hold {
+                // One turn of the run loop later, when the launcher has the keyboard. If it did
+                // not open, the keys are dropped: they were not meant for any other app.
+                DispatchQueue.main.async { [self] in
+                    let keys = keyboard.endHold(hold)
+                    if launcher.isOpen { launcher.type(keys) }
+                }
+            }
+        }
         guard started else { return }
         let result = run(cmd)
         if result != "ok" { logMsg("command '\(cmd)':", result) }
