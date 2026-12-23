@@ -19,7 +19,7 @@ extension WindowManager {
     /// Positions every window: visible workspaces are tiled, hidden ones are parked off-screen.
     func applyLayoutNow() {
         layoutScheduled = false
-        guard started, !monitors.isEmpty else { return }
+        guard started, !suspended, !monitors.isEmpty else { return }
         var bars: [TabBarInfo] = []
         for m in monitors {
             let ws = m.workspace
@@ -123,6 +123,17 @@ extension WindowManager {
         w.element.setPosition(origin)
         w.hiddenOffscreen = true
         w.expectedFrame = CGRect(origin: origin, size: size)
+    }
+
+    /// After monitors changed, the old parking spots may be in plain view or on no monitor.
+    func reparkHiddenWindows() {
+        for w in windows.values where w.hiddenOffscreen {
+            guard let ws = w.workspace, let size = w.expectedFrame?.size else { continue }
+            let m = monitors.first { $0.id == ws.screenID } ?? monitors[0]
+            let origin = hiddenOrigin(on: m, size: size)
+            w.element.setPosition(origin)
+            w.expectedFrame = CGRect(origin: origin, size: size)
+        }
     }
 
     /// Bottom-right or bottom-left corner, whichever overlaps other monitors the least.

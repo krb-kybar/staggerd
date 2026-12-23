@@ -28,7 +28,9 @@ final class ManagedWindow {
     }
 
     var title: String { element.title ?? "" }
-    var debugName: String { "\(Sanitize.line(appName, maxLength: 80)) #\(id)" }
+    /// How the log refers to a window: by number only. Titles name documents, sites and people,
+    /// and app names show what you were doing and when.
+    var logName: String { "window #\(id)" }
 }
 
 enum Layout: String {

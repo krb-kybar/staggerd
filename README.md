@@ -102,7 +102,7 @@ you next log in.
 ## Key bindings
 
 `$mod` is **Command**. The bindings follow i3's defaults, with a few moved so that Cmd+V,
-Cmd+F, Cmd+W and Cmd+R keep their usual meaning.
+Cmd+F, Cmd+W and Cmd+R keep their usual meaning. `focus parent` is not bound, so Cmd+A does too.
 
 | Keys | Action |
 |---|---|
@@ -116,7 +116,6 @@ Cmd+F, Cmd+W and Cmd+R keep their usual meaning.
 | `$mod+Shift+d` | Fullscreen toggle |
 | `$mod+Shift+space` | Floating toggle |
 | `$mod+space` | Switch focus between tiling and floating windows (takes Cmd+Space from Spotlight) |
-| `$mod+a` | Focus the parent container |
 | `$mod+1..0` | Switch to workspace 1..10 |
 | `$mod+Shift+1..0` | Move the window to workspace 1..10 |
 | `Option+Shift+1..3` | Move the workspace to monitor 1..3 (numbered left to right) |
@@ -133,7 +132,7 @@ work while it runs:
 
 - `cmd+space`: Spotlight. Give Spotlight another shortcut in System Settings → Keyboard →
   Keyboard Shortcuts.
-- `cmd+s` (save), `cmd+e`, `cmd+a` (select all), `cmd+i` (italic, Get Info), `cmd+h` (hide),
+- `cmd+s` (save), `cmd+e`, `cmd+i` (italic, Get Info), `cmd+h` (hide),
   `cmd+d`, `cmd+u`, `cmd+1–0` (switch tabs).
 
 ## Configuration
@@ -264,9 +263,10 @@ code, which is why the rest of this section is about keeping the grant from anyt
   logs nothing. Keys typed between pressing the launcher key and the launcher opening are held
   in memory, for at most 3 seconds, so that they reach the launcher and not the app behind it. Mouse movement is tapped only while `focus_follows_mouse` is on.
 - **Untrusted text.** Window titles and app names come from other programs. They are stripped
-  of control characters before they reach the log (no terminal escape sequences), window
-  titles are not logged at all, and the log file is created 0600.
+  of control characters before they are shown or used.
   `for_window` patterns are matched against at most 512 characters and with a time limit.
+- **Log.** Window titles, app names, file paths, typed text and command lines are never logged.
+  Windows appear by number only ("managing window #123"), and the log file is created 0600.
 - **Shell.** Program names picked in the launcher are quoted before they reach `/bin/sh`.
 
 **What it does not protect against**
@@ -332,8 +332,8 @@ macOS offers no public API for managing windows or Spaces, so staggerd does the 
   Terminal or iTerm is off, because it blocks event taps. Another app (Raycast, Alfred, BetterTouchTool)
   may also be using the same shortcut.
 - **A window should float.** Add a rule to the config and reinstall. For example:
-  `for_window [app="Zoom"] floating enable`. The log names each application as staggerd
-  starts managing its windows ("managing Zoom #123").
+  `for_window [app="Zoom"] floating enable`. The application's name is the one shown in
+  bold next to the Apple menu while it is in front.
 - **A window is lost off-screen.** Quit staggerd (menu bar item → Quit). All parked windows are
   moved back to the main screen. Start staggerd again afterwards.
 - **Some apps don't fill their tile.** Some apps (System Settings, some Electron apps) enforce

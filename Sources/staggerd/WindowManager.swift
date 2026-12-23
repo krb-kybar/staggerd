@@ -48,6 +48,15 @@ final class WindowManager {
     var isInitialScan = false
     var lastMouseWindowID: CGWindowID?
 
+    /// True while the screen is locked or asleep: the layout is frozen (see Suspend.swift).
+    var suspended = false
+    var removalSnapshot: LayoutSnapshot?
+    /// Windows their apps have not reported again since unlocking.
+    var unconfirmed = Set<CGWindowID>()
+    var settleDeadline = Date.distantPast
+    /// Name of the workspace a disconnected monitor was showing, for when it comes back.
+    var lastShown: [CGDirectDisplayID: String] = [:]
+
     let keyboard = KeyboardHook()
     let statusBar = StatusBar()
     let overlays = Overlays()
@@ -131,7 +140,8 @@ final class WindowManager {
             }
         }
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
-            guard let self, let app = appFrom(n) else { return }
+            // While suspended this waits for reconcileAll, which runs on resume.
+            guard let self, let app = appFrom(n), !self.updateSuspension() else { return }
             let pid = app.processIdentifier
             self.observers[pid]?.stop()
             self.observers[pid] = nil
@@ -153,27 +163,47 @@ final class WindowManager {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self else { return }
+                // Displays come and go around sleep; resume() reads them again.
+                guard let self, !self.updateSuspension() else { return }
                 self.setupMonitors()
                 self.applyLayoutNow()
             }
         }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.updateSuspension() }
+        }
+        // Only a hint to look at the session: any program can post these.
+        for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                self?.updateSuspension()
+            }
+        }
+    }
+
+    func setupMonitors() {
+        updateMonitors(NSScreen.screens.map {
+            (id: $0.displayID, frame: Coords.flip($0.frame), visibleFrame: Coords.flip($0.visibleFrame))
+        })
     }
 
     /// Builds one Monitor per screen, keeping the workspace of screens that still exist.
-    func setupMonitors() {
+    func updateMonitors(_ screens: [(id: CGDirectDisplayID, frame: CGRect, visibleFrame: CGRect)]) {
+        // No screens at all is a passing state while displays sleep: keep what we have.
+        if screens.isEmpty, !monitors.isEmpty { return }
+        let oldFrames = monitors.map { $0.frame }
+        for m in monitors where !screens.contains(where: { $0.id == m.id }) {
+            lastShown[m.id] = m.workspace.name
+        }
         var newMonitors: [Monitor] = []
-        for screen in NSScreen.screens {
-            let id = screen.displayID
-            let frame = Coords.flip(screen.frame)
-            let visible = Coords.flip(screen.visibleFrame)
-            if let existing = monitors.first(where: { $0.id == id }) {
-                existing.frame = frame
-                existing.visibleFrame = visible
+        for screen in screens {
+            if let existing = monitors.first(where: { $0.id == screen.id }) {
+                existing.frame = screen.frame
+                existing.visibleFrame = screen.visibleFrame
                 newMonitors.append(existing)
             } else {
-                let ws = workspaceForNewMonitor(id: id, taken: newMonitors.map { $0.workspace })
-                newMonitors.append(Monitor(id: id, frame: frame, visibleFrame: visible, workspace: ws))
+                let ws = workspaceForNewMonitor(id: screen.id, taken: newMonitors.map { $0.workspace })
+                newMonitors.append(Monitor(id: screen.id, frame: screen.frame, visibleFrame: screen.visibleFrame, workspace: ws))
             }
         }
         if newMonitors.isEmpty {
@@ -185,10 +215,16 @@ final class WindowManager {
         if !monitors.contains(where: { $0.id == focusedMonitorID }) {
             focusedMonitorID = monitors[0].id
         }
+        if monitors.map({ $0.frame }) != oldFrames { reparkHiddenWindows() }
     }
 
     private func workspaceForNewMonitor(id: CGDirectDisplayID, taken: [Workspace]) -> Workspace {
         let shown = taken + monitors.map { $0.workspace }
+        if let name = lastShown.removeValue(forKey: id),
+           let ws = workspaces.first(where: { $0.name == name }), !shown.contains(where: { $0 === ws }) {
+            ws.screenID = id
+            return ws
+        }
         if let ws = workspaces.first(where: { candidate in
             candidate.screenID == id && !shown.contains(where: { $0 === candidate })
         }) {
@@ -210,7 +246,7 @@ final class WindowManager {
 
     /// Re-reads the window list of one application and adds/removes windows accordingly.
     func refreshApp(_ pid: pid_t) {
-        guard Sys.live, started, pid != getpid() else { return }
+        guard Sys.live, started, pid != getpid(), !updateSuspension() else { return }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               app.activationPolicy == .regular else {
             removeWindows(of: pid)
@@ -230,6 +266,7 @@ final class WindowManager {
         var changed = false
         for el in elements {
             guard let id = el.windowID else { continue }
+            unconfirmed.remove(id)
             if windows[id] != nil {
                 if el.bool(kAXMinimizedAttribute) == true || el.bool("AXFullScreen") == true { continue }
                 seen.insert(id)
@@ -239,7 +276,7 @@ final class WindowManager {
                 changed = true
             }
         }
-        for w in windows.values where w.pid == pid && !seen.contains(w.id) {
+        for w in windows.values where w.pid == pid && !seen.contains(w.id) && mayRemoveMissing(w.id) {
             removeWindow(w)
             changed = true
         }
@@ -277,8 +314,7 @@ final class WindowManager {
         if mw.isFloating, isVisible(ws), let f = el.frame, !monitors.contains(where: { $0.frame.contains(f.center) }) {
             centerFloating(mw, on: monitorFor(ws))
         }
-        // Window titles are left out of the log on purpose: they name documents, sites and people.
-        logMsg("managing", mw.debugName, "on workspace", ws.name, mw.isFloating ? "(floating)" : "")
+        logMsg("managing", mw.logName, "on workspace", ws.name, mw.isFloating ? "(floating)" : "")
     }
 
     func shouldFloat(_ w: ManagedWindow) -> Bool {
@@ -290,11 +326,12 @@ final class WindowManager {
     }
 
     func removeWindow(_ w: ManagedWindow) {
+        noteRemoval()
         let wasFocused = (w === focusedWindow)
         let ws = w.workspace
         detach(w)
         windows[w.id] = nil
-        logMsg("unmanaging", w.debugName)
+        logMsg("unmanaging", w.logName)
         if let ws {
             if wasFocused, isVisible(ws) {
                 suppressFocusFollowUntil = Date().addingTimeInterval(0.6)
@@ -317,11 +354,13 @@ final class WindowManager {
 
     /// Periodic safety net for missed notifications.
     func reconcileAll() {
-        guard Sys.live, started else { return }
+        guard Sys.live, started, !updateSuspension() else { return }
         let apps = NSWorkspace.shared.runningApplications
         for app in apps where app.activationPolicy == .regular && app.processIdentifier != getpid() {
             if observers[app.processIdentifier] == nil { observe(app) } else { refreshApp(app.processIdentifier) }
         }
+        // The screen may have locked while the apps were being asked.
+        guard !updateSuspension() else { return }
         let running = Set(apps.map { $0.processIdentifier })
         for (pid, o) in observers where !running.contains(pid) {
             o.stop()
@@ -329,7 +368,7 @@ final class WindowManager {
             removeWindows(of: pid)
         }
         if let existing = existingWindowIDs() {
-            for w in windows.values where !existing.contains(w.id) { removeWindow(w) }
+            for w in windows.values where !existing.contains(w.id) && mayRemoveMissing(w.id) { removeWindow(w) }
         }
         // Some apps move their windows by themselves; keep hidden windows parked.
         for w in windows.values where w.hiddenOffscreen {
@@ -424,7 +463,7 @@ final class WindowManager {
 
     /// Called whenever macOS reports a focus change (clicks, Cmd-Tab, app activation...).
     func syncFocusFromSystem(allowSwitch: Bool) {
-        guard Sys.live, started, let app = NSWorkspace.shared.frontmostApplication else { return }
+        guard Sys.live, started, !suspended, let app = NSWorkspace.shared.frontmostApplication else { return }
         let pid = app.processIdentifier
         guard pid != getpid() else { return }
         let axApp = AXUIElementCreateApplication(pid)
@@ -577,7 +616,8 @@ final class WindowManager {
         }
         guard started else { return }
         let result = run(cmd)
-        if result != "ok" { logMsg("command '\(cmd)':", result) }
+        // Only the command's name: its arguments, which the result may quote, can hold secrets.
+        if result != "ok" { logMsg("a key binding failed:", CommandParser.tokenize(cmd).first ?? "") }
     }
 
     func mouseMoved(to p: CGPoint) {

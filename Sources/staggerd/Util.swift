@@ -19,8 +19,8 @@ private let logHandle: FileHandle? = {
         try? fm.removeItem(atPath: path)
     }
     try? fm.createDirectory(at: logFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    // O_NOFOLLOW: never write through a symlink planted at the log path. 0600: the log names
-    // the apps you run.
+    // O_NOFOLLOW: never write through a symlink planted at the log path. 0600: the log is
+    // nobody else's business.
     let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard fd >= 0 else { return nil }
     fchmod(fd, 0o600)
@@ -31,6 +31,8 @@ private let logToTerminal = isatty(STDERR_FILENO) != 0
 private let logQueue = DispatchQueue(label: "staggerd.log")
 
 /// Logs to ~/Library/Logs/staggerd.log (and to the terminal when run from one).
+/// Never pass window titles, app names, file paths, typed text or command lines: the log must
+/// not show what you were doing. Refer to a window by its `logName`.
 /// Control characters are removed, so text taken from other apps cannot forge log lines.
 func logMsg(_ items: Any...) {
     guard Sys.live else { return }

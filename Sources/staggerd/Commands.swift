@@ -86,7 +86,11 @@ extension WindowManager {
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, error in
-                if let error { logMsg("launcher: could not open", url.path, error) }
+                if let error {
+                    // Neither the path nor the description, which name the app.
+                    let e = error as NSError
+                    logMsg("launcher: could not open the app (\(e.domain) \(e.code))")
+                }
             }
         }
         launcher.onRunCommand = { [weak self] cmd in self?.spawn(cmd) }
@@ -615,7 +619,7 @@ extension WindowManager {
         if let button = w.element.element(kAXCloseButtonAttribute) {
             button.perform(kAXPressAction)
         } else {
-            logMsg("no close button for", w.debugName)
+            logMsg("no close button for", w.logName)
         }
     }
 

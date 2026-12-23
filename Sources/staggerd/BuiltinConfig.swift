@@ -88,7 +88,8 @@ bindsym $mod+Shift+space floating toggle
 bindsym $mod+space focus mode_toggle
 
 # focus the parent container
-bindsym $mod+a focus parent
+# (i3: $mod+a; removed so cmd+a still selects all)
+#bindsym $mod+a focus parent
 
 # focus the child container
 #bindsym $mod+d focus child
