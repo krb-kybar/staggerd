@@ -43,7 +43,14 @@ Requirements: macOS 13 or later, on Apple Silicon or Intel.
    ./install.sh                    # installs ~/Applications/staggerd.app and starts it
    # or
    ./install.sh --launch-at-login  # same, and starts staggerd each time you log in
+   # or
+   ./install.sh --here             # installs staggerd.app into the current directory instead
    ```
+
+   `--here` means the directory you run the command from, so `cd ~/Tools && /path/to/install.sh --here`
+   creates `~/Tools/staggerd.app`. It can be combined with `--launch-at-login`. Use that path
+   wherever this README says `~/Applications/staggerd.app`, and don't move the app afterwards:
+   the `~/.local/bin` link and the LaunchAgent point to it.
 
    The script does the following:
    - builds a release binary (`--test` runs the unit and fuzz tests first)
@@ -82,7 +89,7 @@ removes the stale entries (`tccutil reset Accessibility io.github.staggerd`, and
 ### Uninstalling
 
 ```sh
-./uninstall.sh
+./uninstall.sh          # add --here if you installed with --here; run it from the same directory
 ```
 
 Your windows are restored and the app, the LaunchAgent, the symlink and staggerd's permission

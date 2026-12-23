@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds staggerd and installs it as ~/Applications/staggerd.app
+# Builds staggerd and installs it as ~/Applications/staggerd.app (or elsewhere, see --here)
 #
 #   ./install.sh                     build + install
+#   ./install.sh --here              install staggerd.app into the current directory instead
 #   ./install.sh --launch-at-login   also start staggerd automatically when you log in
 #   ./install.sh --test              run the unit and fuzz tests first; stop if they fail
 #
@@ -19,6 +20,7 @@
 # Environment overrides: APP_DIR (default ~/Applications), BIN_DIR (default ~/.local/bin)
 set -euo pipefail
 
+START_DIR="$PWD" # where the user ran this from, for --here
 cd "$(dirname "$0")"
 
 if [[ $(id -u) -eq 0 ]]; then
@@ -29,7 +31,6 @@ fi
 
 APP_DIR="${APP_DIR:-$HOME/Applications}"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
-APP="$APP_DIR/staggerd.app"
 LABEL="io.github.staggerd"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/staggerd.log"
@@ -38,12 +39,14 @@ RUN_TESTS=0
 
 for arg in "$@"; do
   case "$arg" in
+    --here) APP_DIR="$START_DIR" ;;
     --launch-at-login) LAUNCH_AT_LOGIN=1 ;;
     --test) RUN_TESTS=1 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$(basename "$0")"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
+APP="$APP_DIR/staggerd.app"
 
 # Text that goes into a property list must not be able to change its structure.
 xml_escape() {
@@ -228,6 +231,7 @@ cat <<DONE
 
 staggerd is installed.
 
+  * App:      $APP
   * Config:   Sources/staggerd/BuiltinConfig.swift, compiled in (rerun ./install.sh after editing)
   * Log:      ~/Library/Logs/staggerd.log
   * Quit:     the menu bar item, or Cmd+Shift+E
